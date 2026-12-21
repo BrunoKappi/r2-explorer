@@ -15,7 +15,8 @@ import {
   FolderPlus,
   Upload,
   RefreshCw,
-  Eye
+  Eye,
+  ExternalLink
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -23,10 +24,20 @@ import { useQueryClient } from '@tanstack/react-query';
 import { r2Service } from '../services/r2Service';
 import { getShareUrl } from '../utils/fileUtils';
 
-export default function ContextMenu() {
+interface ContextMenuProps {
+  contextMenuOverride?: {
+    isOpen: boolean;
+    x: number;
+    y: number;
+    targetPath: string | null;
+    targetType: 'file' | 'folder' | 'empty';
+  };
+}
+
+export default function ContextMenu({ contextMenuOverride }: ContextMenuProps = {}) {
   const { t } = useTranslation();
   const {
-    contextMenu,
+    contextMenu: storeContextMenu,
     closeContextMenu,
     setCurrentPath,
     openDialog,
@@ -34,9 +45,12 @@ export default function ContextMenu() {
     selectedPaths,
     selectPath,
     activeBucketName,
+    showToast: showGlobalToast,
   } = useNavigationStore();
+  const contextMenu = contextMenuOverride ?? storeContextMenu;
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const queryClient = useQueryClient();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -68,8 +82,12 @@ export default function ContextMenu() {
     }
   }, [isOpen, x, y]);
 
-  // Click outside listener
+  // Click outside & Escape listener with focus restoration
   useEffect(() => {
+    if (isOpen && typeof document !== 'undefined') {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+    }
+
     const handleClickOutside = (e: MouseEvent) => {
       if (isOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeContextMenu();
@@ -79,6 +97,7 @@ export default function ContextMenu() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         closeContextMenu();
+        previousFocusRef.current?.focus?.();
       }
     };
 
@@ -95,12 +114,9 @@ export default function ContextMenu() {
 
   if (!isOpen) return null;
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-      closeContextMenu();
-    }, 1500);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    showGlobalToast(msg, type);
+    closeContextMenu();
   };
 
   const contextMenuFallbackCopy = (text: string, successToastKey: string) => {
@@ -114,12 +130,24 @@ export default function ContextMenu() {
     textArea.focus();
     textArea.select();
     try {
-      document.execCommand('copy');
-      showToast(t(successToastKey));
+      const ok = document.execCommand('copy');
+      if (ok) {
+        showToast(t(successToastKey), 'success');
+      } else {
+        showToast(t('toasts.copyError'), 'error');
+      }
     } catch (err) {
       console.error('Fallback copy failed', err);
+      showToast(t('toasts.copyError'), 'error');
     }
     document.body.removeChild(textArea);
+  };
+
+  const handleOpenFile = () => {
+    if (!targetPath) return;
+    const publicUrl = getShareUrl(activeBucketName, targetPath);
+    window.open(publicUrl, '_blank', 'noopener,noreferrer');
+    closeContextMenu();
   };
 
   const handleCopyPath = () => {
@@ -166,14 +194,14 @@ export default function ContextMenu() {
 
     try {
       if (type === 'folder') {
-        showToast(t('contextMenu.toastPrepZip'));
+        showGlobalToast(t('contextMenu.toastPrepZip'), 'success');
         await r2Service.downloadZip([path]);
       } else {
-        showToast(t('contextMenu.toastStartFile'));
+        showGlobalToast(t('contextMenu.toastStartFile'), 'success');
         await r2Service.downloadFile(path);
       }
     } catch (err: any) {
-      alert(err.message || 'Error downloading.');
+      showGlobalToast(err?.message || 'Erro ao baixar arquivo.', 'error');
     }
   };
 
@@ -201,8 +229,10 @@ export default function ContextMenu() {
 
       <div
         ref={menuRef}
+        role="menu"
+        aria-label="Menu de opções"
         style={{ top: coordinates.posY, left: coordinates.posX }}
-        className="fixed z-40 w-52 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-lg shadow-xl py-1 px-1 flex flex-col font-sans select-none text-xs text-zinc-700 dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 transition-colors"
+        className="fixed z-40 w-52 max-w-[calc(100vw-1rem)] bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-lg shadow-xl py-1 px-1 flex flex-col font-sans select-none text-xs text-zinc-700 dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 transition-colors"
       >
         {targetType === 'folder' && (
           <>
@@ -232,6 +262,15 @@ export default function ContextMenu() {
 
         {targetType !== 'empty' && (
           <>
+            {targetType === 'file' && (
+              <button
+                onClick={handleOpenFile}
+                className="flex items-center gap-2 w-full text-left px-2 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-white rounded cursor-pointer font-medium text-blue-600 dark:text-blue-400"
+              >
+                <ExternalLink size={14} className="shrink-0" />
+                {t('contextMenu.openFile')}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (targetPath) openDialog('details', targetPath);

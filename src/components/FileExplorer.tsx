@@ -33,6 +33,7 @@ export default function FileExplorer() {
     closeContextMenu,
     openContextMenu,
     searchQuery,
+    toast,
   } = useNavigationStore();
 
   const {
@@ -226,10 +227,21 @@ export default function FileExplorer() {
       className="flex-1 flex flex-col md:flex-row bg-white dark:bg-zinc-900 border border-zinc-100 dark:border-zinc-800 rounded-lg shadow-xs overflow-hidden relative transition-colors duration-150"
       onClick={() => closeContextMenu()}
     >
-      {localToast && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 bg-zinc-900 border border-zinc-800 text-white text-xs px-4 py-2.5 rounded-lg shadow-xl font-sans z-50 flex items-center gap-2">
-          <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>{localToast}</span>
+      {(toast || localToast) && (
+        <div
+          role="status"
+          className={`absolute bottom-5 left-1/2 -translate-x-1/2 border text-white text-xs px-4 py-2.5 rounded-lg shadow-xl font-sans z-50 flex items-center gap-2 ${
+            toast?.type === 'error'
+              ? 'bg-red-950 border-red-800'
+              : 'bg-zinc-900 border-zinc-800'
+          }`}
+        >
+          <div
+            className={`h-2 w-2 rounded-full animate-pulse ${
+              toast?.type === 'error' ? 'bg-red-400' : 'bg-emerald-400'
+            }`}
+          />
+          <span>{toast?.message || localToast}</span>
         </div>
       )}
 

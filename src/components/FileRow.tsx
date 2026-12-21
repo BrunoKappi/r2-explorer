@@ -16,7 +16,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { R2Item } from "../types";
 import { useNavigationStore } from "../stores/navigationStore";
 import { r2Service } from "../services/r2Service";
-import { formatBytes, getReadableType } from "../utils/fileUtils";
+import { formatBytes, getReadableType, fixMojibake } from "../utils/fileUtils";
+import { invalidateBucketQueries } from "../utils/queryInvalidation";
 
 interface FileRowProps {
   key?: string;
@@ -237,19 +238,14 @@ export default function FileRow({
 
     try {
       await r2Service.moveObjects(pathsToMove, item.path);
-      const bucketName =
-        useNavigationStore.getState().activeBucketName || "bkappi";
-      queryClient.invalidateQueries({
-        queryKey: ["objects", bucketName, currentPath],
-      });
-      queryClient.invalidateQueries({ queryKey: ["folders-tree", bucketName] });
-      queryClient.invalidateQueries({ queryKey: ["folders-count"] });
+      invalidateBucketQueries(queryClient);
+      useNavigationStore.getState().showToast('Itens movidos com sucesso!', 'success');
 
       if (isDraggedSelected) {
         useNavigationStore.getState().clearSelection();
       }
     } catch (err: any) {
-      alert(err?.message || "Error moving item.");
+      useNavigationStore.getState().showToast(err?.message || "Erro ao mover item.", 'error');
     }
   };
 
@@ -273,11 +269,31 @@ export default function FileRow({
     setDraggable(true);
   };
 
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (item.type === 'folder') {
+        setCurrentPath(item.path);
+      } else {
+        openDialog('details', item.path);
+      }
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      selectPath(item.path, {
+        ctrlKey: e.ctrlKey || e.metaKey,
+        shiftKey: e.shiftKey,
+        allVisiblePaths,
+      });
+    }
+  };
+
   return (
     <tr
       id={`file-row-${item.id.replace(/[^a-zA-Z0-0]/g, "-")}`}
       data-explorer-row="true"
       data-path={item.path}
+      tabIndex={0}
       draggable={draggable}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
@@ -287,6 +303,7 @@ export default function FileRow({
       onMouseLeave={handleMouseLeave}
       onClick={handleRowClick}
       onDoubleClick={handleRowDoubleClick}
+      onKeyDown={handleRowKeyDown}
       onContextMenu={handleRightClick}
       className={`group border-b border-zinc-100/70 dark:border-zinc-800/40 hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 cursor-pointer transition-all select-none text-[12px] h-11 ${
         isDragOverRow
@@ -297,7 +314,11 @@ export default function FileRow({
       }`}>
       {/* Checkbox */}
       <td className="pl-4 pr-1 py-2 w-10 text-left select-none no-row-click">
-        <div
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={isSelected}
+          aria-label={`Selecionar ${fixMojibake(item.name)}`}
           onClick={handleSelect}
           className="custom-checkbox h-4 w-4 rounded-md border flex items-center justify-center transition-all duration-150 cursor-pointer border-zinc-300 hover:border-zinc-400 bg-white dark:border-zinc-700 dark:hover:border-zinc-500 dark:bg-zinc-950 data-[state=selected]:bg-zinc-800 data-[state=selected]:border-zinc-800 data-[state=selected]:text-white data-[state=selected]:dark:bg-zinc-100 data-[state=selected]:dark:border-zinc-100 data-[state=selected]:dark:text-zinc-900 data-[state=selected]:shadow-3xs"
           data-state={isSelected ? "selected" : "unchecked"}>
@@ -309,7 +330,7 @@ export default function FileRow({
               <polyline points="20 6 9 17 4 12" />
             </svg>
           )}
-        </div>
+        </button>
       </td>
 
       {/* Objects */}
@@ -317,25 +338,29 @@ export default function FileRow({
         <div className="flex items-center gap-2.5">
           {getRowIcon(item.mimeType, isSelected)}
           {item.type === "folder" ? (
-            <span
+            <button
+              type="button"
+              title={fixMojibake(item.name).endsWith("/") ? fixMojibake(item.name) : `${fixMojibake(item.name)}/`}
+              aria-label={`Abrir pasta ${fixMojibake(item.name)}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setCurrentPath(item.path);
               }}
-              className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 underline font-medium hover:underline cursor-pointer select-none inline-block text-left">
-              {item.name.endsWith("/") ? item.name : `${item.name}/`}
-            </span>
+              className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 underline font-medium hover:underline cursor-pointer select-none inline-block text-left focus:outline-none focus:underline">
+              {fixMojibake(item.name).endsWith("/") ? fixMojibake(item.name) : `${fixMojibake(item.name)}/`}
+            </button>
           ) : (
             <span
+              title={searchQuery ? fixMojibake(item.path) : fixMojibake(item.name)}
               className={`truncate font-medium ${isSelected ? "text-zinc-900 dark:text-zinc-100 font-semibold" : "text-zinc-700 dark:text-zinc-300"}`}>
-              {item.name}
+              {searchQuery ? fixMojibake(item.path) : fixMojibake(item.name)}
             </span>
           )}
           {searchQuery && item.parentPath && (
             <span
               className="text-[10px] font-mono text-zinc-400 dark:text-zinc-550 font-light truncate select-none ml-2"
-              title={`Folder: ${item.parentPath}`}>
-              in /{item.parentPath}
+              title={`Folder: ${fixMojibake(item.parentPath)}`}>
+              /{fixMojibake(item.parentPath)}
             </span>
           )}
         </div>
@@ -344,7 +369,7 @@ export default function FileRow({
       {/* Type */}
       <td className="px-3 py-2 font-sans text-left text-zinc-500 dark:text-zinc-400 w-32 truncate">
         {item.type === "folder"
-          ? "Folder"
+          ? "Pasta"
           : getReadableType(item.mimeType, item.name)}
       </td>
 
@@ -382,6 +407,7 @@ export default function FileRow({
       {/* Action / Options kebab */}
       <td className="pr-4 pl-1 py-1 text-right w-10 text-zinc-400 dark:text-zinc-500 no-row-click">
         <button
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             const rect = e.currentTarget.getBoundingClientRect();
@@ -393,7 +419,8 @@ export default function FileRow({
             );
           }}
           className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-650 dark:hover:text-zinc-300 transition-colors cursor-pointer"
-          title="Options">
+          title="Opções"
+          aria-label={`Opções para ${fixMojibake(item.name)}`}>
           <span className="font-bold text-sm tracking-widest text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
             ···
           </span>

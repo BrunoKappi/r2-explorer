@@ -42,7 +42,7 @@ export default function UploadsPopup() {
         initial={{ opacity: 0, y: 30, x: '-50%', scale: 0.95 }}
         animate={{ opacity: 1, y: 0, x: '-50%', scale: 1 }}
         exit={{ opacity: 0, y: 20, x: '-50%', scale: 0.95 }}
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-80 sm:w-85 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-xl p-4 flex flex-col gap-3 font-sans select-none transition-colors duration-200"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-80 sm:w-85 max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-xl p-4 flex flex-col gap-3 font-sans select-none transition-colors duration-200"
       >
         <div className="flex items-center justify-between pb-1 border-b border-zinc-100 dark:border-zinc-800">
           <div className="flex items-center gap-2">
@@ -61,14 +61,16 @@ export default function UploadsPopup() {
                  clearUploads();
                  clearSkippedUploads();
                }}
-               title="Clear all logs"
+               title="Limpar registros"
+               aria-label="Limpar registros"
                className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer transition-colors"
             >
               <Trash2 size={12.5} />
             </button>
             <button
               onClick={() => setClosedByUser(true)}
-              title="Dismiss / Minimize"
+              title="Fechar painel de envios"
+              aria-label="Fechar painel de envios"
               className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded text-zinc-400 hover:text-zinc-650 dark:hover:text-zinc-300 cursor-pointer transition-colors"
             >
               <X size={13} />
@@ -80,13 +82,14 @@ export default function UploadsPopup() {
           <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/30 rounded-lg p-2.5 flex items-start gap-2 text-[10px] text-amber-800 dark:text-amber-200 leading-normal">
             <AlertCircle size={15} className="text-amber-600 dark:text-amber-500 shrink-0 mt-0.5" />
             <div className="flex-1">
-              <span className="font-semibold block text-amber-900 dark:text-amber-200 leading-tight">Upload Batch Limited</span>
-              Only the first 100 files were processed. The remaining {skippedUploads.skipped} of the {skippedUploads.total} selected files were omitted due to the limit.
+              <span className="font-semibold block text-amber-900 dark:text-amber-200 leading-tight">Limite de envio em lote</span>
+              Apenas os primeiros 100 arquivos foram processados. Os {skippedUploads.skipped} restantes de {skippedUploads.total} selecionados foram omitidos devido ao limite.
             </div>
             <button 
               onClick={() => clearSkippedUploads()} 
               className="text-amber-400 hover:text-amber-600 p-0.5 rounded focus:outline-none cursor-pointer transition-colors shrink-0"
-              title="Dismiss alert"
+              title="Dispensar aviso"
+              aria-label="Dispensar aviso"
             >
               <X size={12} />
             </button>
@@ -145,7 +148,7 @@ export default function UploadsPopup() {
 
         {!hasActiveUploads && (
           <p className="text-[9px] text-zinc-400 dark:text-zinc-500 leading-normal text-right italic pt-0.5 font-medium">
-            Closing automatically in a few seconds...
+            Fechando automaticamente em alguns segundos...
           </p>
         )}
       </motion.div>

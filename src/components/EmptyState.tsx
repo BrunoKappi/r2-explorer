@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { FolderX, Plus, UploadCloud } from 'lucide-react';
+import { FolderX, Plus, UploadCloud, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigationStore } from '../stores/navigationStore';
 
@@ -13,7 +13,7 @@ interface EmptyStateProps {
 
 export default function EmptyState({ isSearch }: EmptyStateProps) {
   const { t } = useTranslation();
-  const { openDialog } = useNavigationStore();
+  const { openDialog, setSearchQuery } = useNavigationStore();
 
   return (
     <div className="flex flex-col items-center justify-center py-20 px-4 text-center select-none font-sans max-w-sm mx-auto animate-in fade-in duration-300">
@@ -31,7 +31,18 @@ export default function EmptyState({ isSearch }: EmptyStateProps) {
           : t('emptyState.emptyBucketPrefix')}
       </p>
 
-      {!isSearch && (
+      {isSearch ? (
+        <div className="flex items-center gap-2 mt-6">
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            className="whitespace-nowrap h-8.5 px-3 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 rounded-md text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+          >
+            <X size={13} />
+            {t('header.clearSearch')}
+          </button>
+        </div>
+      ) : (
         <div className="flex items-center gap-2 mt-6 flex-nowrap whitespace-nowrap shrink-0">
           <button
             onClick={() => openDialog('create_folder')}

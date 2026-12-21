@@ -7,8 +7,13 @@ import { ChevronRight, Database } from 'lucide-react';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { BreadcrumbItem } from '../../types';
 
-export default function Breadcrumbs() {
-  const { currentPath, setCurrentPath, activeBucketName } = useNavigationStore();
+interface BreadcrumbsProps {
+  currentPath?: string;
+}
+
+export default function Breadcrumbs({ currentPath: currentPathProp }: BreadcrumbsProps = {}) {
+  const { currentPath: storePath, setCurrentPath, activeBucketName } = useNavigationStore();
+  const currentPath = currentPathProp ?? storePath;
 
   const getBreadcrumbs = (): BreadcrumbItem[] => {
     const items: BreadcrumbItem[] = [{ label: activeBucketName || 'bkappi', path: '' }];

@@ -20,6 +20,11 @@ import {
   GetObjectCommand,
   CreateBucketCommand
 } from '@aws-sdk/client-s3';
+import {
+  findObjectConflict,
+  resolveUniqueTargetKey,
+  ExistingObjectInfo,
+} from './conflictUtils.js';
 
 // Load environment variables for local testing
 import dotenv from 'dotenv';
@@ -52,6 +57,12 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Lazy initializer for S3/R2 client to avoid throwing on boot
 let s3Client: S3Client | null = null;
 let currentClientKey = '';
+let testS3Client: S3Client | null = null;
+
+export function setR2ClientForTesting(client: S3Client | null): void {
+  testS3Client = client;
+  verifiedBuckets.clear();
+}
 
 function sanitizeValue(val: string | undefined, fallback: string = ''): string {
   if (!val) return fallback;
@@ -97,6 +108,9 @@ async function ensureBucketExists(bucketName: string): Promise<void> {
 }
 
 function getR2Client(): S3Client {
+  if (testS3Client) {
+    return testS3Client;
+  }
   const accessKeyId = sanitizeValue(process.env.R2_ACCESS_KEY_ID, '');
   const secretAccessKey = sanitizeValue(process.env.R2_SECRET_ACCESS_KEY, '');
   let endpoint = sanitizeValue(process.env.R2_ENDPOINT, '');
@@ -157,6 +171,23 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 }, // 100MB limit
 });
+
+function fixMojibake(value: string): string {
+  if (!value) return value;
+  let hasExtendedLatin1 = false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code > 0xff) return value;
+    if (code >= 0x80) hasExtendedLatin1 = true;
+  }
+  if (!hasExtendedLatin1) return value;
+  try {
+    const bytes = Uint8Array.from(value, (ch) => ch.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes) || value;
+  } catch {
+    return value;
+  }
+}
 
 function getMIMETypeFromExtension(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase();
@@ -242,40 +273,52 @@ app.get('/api/r2/objects', async (req, res) => {
       await ensureBucketExists(bucketName);
       const client = getR2Client();
 
-      const command = new ListObjectsV2Command({
-        Bucket: bucketName,
-      });
+      const allContents: any[] = [];
+      let isTruncated = true;
+      let continuationToken: string | undefined = undefined;
 
-      const response = await client.send(command);
-      const items: any[] = [];
-
-      if (response.Contents) {
-        for (const obj of response.Contents) {
-          if (!obj.Key) continue;
-          if (obj.Key.endsWith('/')) continue;
-
-          const parts = obj.Key.split('/');
-          const fileName = parts[parts.length - 1];
-          const parentPath = parts.slice(0, parts.length - 1).join('/');
-          items.push({
-            id: obj.Key,
-            name: obj.Key,
-            type: 'file',
-            path: obj.Key,
-            parentPath: parentPath,
-            size: obj.Size,
-            mimeType: getMIMETypeFromExtension(fileName),
-            createdAt: obj.LastModified?.toISOString() || new Date().toISOString(),
-            updatedAt: obj.LastModified?.toISOString() || new Date().toISOString(),
-            etag: obj.ETag,
-            publicUrl: getPublicUrlForObject(bucketName, obj.Key)
-          });
+      while (isTruncated) {
+        const command: ListObjectsV2Command = new ListObjectsV2Command({
+          Bucket: bucketName,
+          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        });
+        const response = await client.send(command);
+        if (response.Contents) {
+          allContents.push(...response.Contents);
         }
+        isTruncated = !!response.IsTruncated;
+        continuationToken = response.NextContinuationToken;
       }
 
-      const matchingItems = items.filter((item) =>
-        item.path.toLowerCase().includes(searchTerm.toLowerCase())
-      );
+      const items: any[] = [];
+      for (const obj of allContents) {
+        if (!obj.Key) continue;
+        if (obj.Key.endsWith('/')) continue;
+
+        const parts = obj.Key.split('/');
+        const fileName = parts[parts.length - 1];
+        const parentPath = parts.slice(0, parts.length - 1).join('/');
+        items.push({
+          id: obj.Key,
+          name: obj.Key,
+          type: 'file',
+          path: obj.Key,
+          parentPath: parentPath,
+          size: obj.Size,
+          mimeType: getMIMETypeFromExtension(fileName),
+          createdAt: obj.LastModified?.toISOString() || new Date().toISOString(),
+          updatedAt: obj.LastModified?.toISOString() || new Date().toISOString(),
+          etag: obj.ETag,
+          publicUrl: getPublicUrlForObject(bucketName, obj.Key)
+        });
+      }
+
+      const normalizedTerm = fixMojibake(searchTerm).toLowerCase();
+      const matchingItems = items.filter((item) => {
+        const rawPath = item.path.toLowerCase();
+        const fixedPath = fixMojibake(item.path).toLowerCase();
+        return rawPath.includes(normalizedTerm) || fixedPath.includes(normalizedTerm);
+      });
 
       return res.json(matchingItems);
     } catch (error: any) {
@@ -349,35 +392,53 @@ app.get('/api/r2/objects', async (req, res) => {
 
     if (recursive) {
       const folderPaths = new Set<string>();
-      if (response.Contents) {
-        for (const obj of response.Contents) {
-          if (!obj.Key) continue;
-          const parts = obj.Key.split('/');
-          const limit = obj.Key.endsWith('/') ? parts.length - 2 : parts.length - 1;
-          for (let i = 1; i <= limit; i++) {
-            const folderPath = parts.slice(0, i).join('/');
-            if (folderPath) {
-              folderPaths.add(folderPath);
-            }
+      const allContents: any[] = [];
+      let isTruncated = true;
+      let continuationToken: string | undefined = undefined;
+
+      while (isTruncated) {
+        const pageCommand: ListObjectsV2Command = new ListObjectsV2Command({
+          Bucket: bucketName,
+          Prefix: '',
+          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        });
+        const pageResponse = await client.send(pageCommand);
+        if (pageResponse.Contents) {
+          allContents.push(...pageResponse.Contents);
+        }
+        isTruncated = !!pageResponse.IsTruncated;
+        continuationToken = pageResponse.NextContinuationToken;
+      }
+
+      for (const obj of allContents) {
+        if (!obj.Key) continue;
+        const parts = obj.Key.split('/');
+        const limit = parts.length - 1;
+        for (let i = 1; i <= limit; i++) {
+          const folderPath = parts.slice(0, i).join('/');
+          if (folderPath) {
+            folderPaths.add(folderPath);
           }
         }
       }
       
-      const recursiveItems = Array.from(folderPaths).map((folderPath) => {
-        const parts = folderPath.split('/');
-        const folderName = parts[parts.length - 1];
-        const parentPath = parts.slice(0, parts.length - 1).join('/');
-        return {
-          id: folderPath,
-          name: folderName,
-          type: 'folder',
-          path: folderPath,
-          parentPath: parentPath,
-          mimeType: 'directory',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-      });
+      const recursiveItems = Array.from(folderPaths)
+        .sort((a, b) => a.localeCompare(b))
+        .map((folderPath) => {
+          const parts = folderPath.split('/');
+          const folderName = parts[parts.length - 1];
+          const parentPath = parts.slice(0, parts.length - 1).join('/');
+          return {
+            id: folderPath,
+            name: folderName,
+            type: 'folder',
+            path: folderPath,
+            parentPath: parentPath,
+            mimeType: 'directory',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        });
       return res.json(recursiveItems);
     }
 
@@ -766,8 +827,41 @@ app.post('/api/r2/folder', async (req, res) => {
   }
 });
 
+app.post('/api/r2/check-conflicts', async (req, res) => {
+  const { bucketName: rawBucketName, paths } = req.body;
+  const bucketName = resolveActualBucketName(rawBucketName);
+
+  if (!bucketName || !Array.isArray(paths)) {
+    return res.status(400).json({ error: 'Bucket e lista de caminhos são obrigatórios.' });
+  }
+
+  const normalizedPaths = paths
+    .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    .slice(0, 100);
+
+  try {
+    await ensureBucketExists(bucketName);
+    const client = getR2Client();
+
+    const results = await Promise.all(
+      normalizedPaths.map((targetPath) =>
+        findObjectConflict(client, bucketName, targetPath, { checkFolder: true })
+      )
+    );
+
+    const conflicts = results.filter(
+      (item): item is ExistingObjectInfo => item !== null
+    );
+
+    res.json({ conflicts });
+  } catch (error: any) {
+    console.error('Check conflicts error:', error);
+    res.status(500).json({ error: error.message || 'Falha ao verificar conflitos no bucket.' });
+  }
+});
+
 app.post('/api/r2/upload', upload.single('file'), async (req, res) => {
-  const { bucketName: rawBucketName, parentPath } = req.body;
+  const { bucketName: rawBucketName, parentPath, conflictResolution, overwrite } = req.body;
   const bucketName = resolveActualBucketName(rawBucketName);
   const file = req.file;
 
@@ -778,18 +872,41 @@ app.post('/api/r2/upload', upload.single('file'), async (req, res) => {
     return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
   }
 
-  const cleanName = file.originalname;
+  const cleanName = fixMojibake(file.originalname);
   const prefix = parentPath ? `${parentPath}/` : '';
-  const fileKey = `${prefix}${cleanName}`;
+  const requestedKey = `${prefix}${cleanName}`;
 
   try {
     await ensureBucketExists(bucketName);
     const client = getR2Client();
+
+    let finalKey = requestedKey;
+    const isOverwriteConfirmed =
+      conflictResolution === 'overwrite' || overwrite === 'true' || overwrite === true;
+    const isKeepBoth = conflictResolution === 'keep_both';
+
+    const existing = await findObjectConflict(client, bucketName, requestedKey, {
+      checkFolder: true,
+    });
+
+    if (existing) {
+      if (isKeepBoth) {
+        finalKey = await resolveUniqueTargetKey(client, bucketName, requestedKey, false);
+      } else if (!isOverwriteConfirmed) {
+        return res.status(409).json({
+          error: 'Já existe um arquivo ou pasta com este nome no destino.',
+          code: 'FILE_EXISTS',
+          existing,
+        });
+      }
+    }
+
+    const finalName = finalKey.split('/').pop() || cleanName;
     const command = new PutObjectCommand({
       Bucket: bucketName,
-      Key: fileKey,
+      Key: finalKey,
       Body: file.buffer,
-      ContentType: file.mimetype || getMIMETypeFromExtension(cleanName),
+      ContentType: file.mimetype || getMIMETypeFromExtension(finalName),
     });
 
     await client.send(command);
@@ -797,16 +914,16 @@ app.post('/api/r2/upload', upload.single('file'), async (req, res) => {
     res.json({
       success: true,
       file: {
-        id: fileKey,
-        name: cleanName,
+        id: finalKey,
+        name: finalName,
         type: 'file',
-        path: fileKey,
+        path: finalKey,
         parentPath: parentPath || '',
         size: file.size,
-        mimeType: file.mimetype || getMIMETypeFromExtension(cleanName),
+        mimeType: file.mimetype || getMIMETypeFromExtension(finalName),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        publicUrl: getPublicUrlForObject(bucketName, fileKey)
+        publicUrl: getPublicUrlForObject(bucketName, finalKey)
       },
     });
   } catch (error: any) {
@@ -816,18 +933,22 @@ app.post('/api/r2/upload', upload.single('file'), async (req, res) => {
 });
 
 app.post('/api/r2/rename', async (req, res) => {
-  const { bucketName: rawBucketName, oldPath, newName } = req.body;
+  const { bucketName: rawBucketName, oldPath, newName, conflictResolution, overwrite } = req.body;
   const bucketName = resolveActualBucketName(rawBucketName);
 
   if (!bucketName || !oldPath || !newName) {
     return res.status(400).json({ error: 'Parâmetros inválidos para renomeação.' });
   }
 
+  const trimmedNewName = String(newName).trim();
+  if (!trimmedNewName || trimmedNewName.includes('/') || trimmedNewName.includes('\\')) {
+    return res.status(400).json({ error: 'Nome de destino inválido.' });
+  }
+
   try {
     await ensureBucketExists(bucketName);
     const client = getR2Client();
 
-    const parts = oldPath.split('/');
     const listCommand = new ListObjectsV2Command({
       Bucket: bucketName,
       Prefix: oldPath,
@@ -836,12 +957,37 @@ app.post('/api/r2/rename', async (req, res) => {
     const contents = listResponse.Contents || [];
 
     const isActuallyFolder = contents.some((item) => item.Key !== oldPath && item.Key?.startsWith(oldPath + '/')) || oldPath.endsWith('/');
+    const isOverwriteConfirmed =
+      conflictResolution === 'overwrite' || overwrite === true || overwrite === 'true';
+    const isKeepBoth = conflictResolution === 'keep_both';
 
     if (isActuallyFolder) {
       const oldPrefix = oldPath.endsWith('/') ? oldPath : `${oldPath}/`;
       const parentParts = oldPrefix.replace(/\/$/, '').split('/');
-      parentParts[parentParts.length - 1] = newName;
-      const newPrefix = parentParts.join('/') + '/';
+      parentParts[parentParts.length - 1] = trimmedNewName;
+      let newPrefix = parentParts.join('/') + '/';
+
+      if (newPrefix === oldPrefix) {
+        return res.json({ success: true, newPath: oldPrefix.replace(/\/$/, '') });
+      }
+
+      const targetCheckPath = newPrefix.replace(/\/$/, '');
+      const existing = await findObjectConflict(client, bucketName, targetCheckPath, {
+        checkFolder: true,
+      });
+
+      if (existing) {
+        if (isKeepBoth) {
+          const uniqueTarget = await resolveUniqueTargetKey(client, bucketName, targetCheckPath, true);
+          newPrefix = `${uniqueTarget}/`;
+        } else if (!isOverwriteConfirmed) {
+          return res.status(409).json({
+            error: 'Já existe um arquivo ou pasta com este nome no destino.',
+            code: 'FILE_EXISTS',
+            existing,
+          });
+        }
+      }
 
       const objectsCommand = new ListObjectsV2Command({
         Bucket: bucketName,
@@ -870,8 +1016,28 @@ app.post('/api/r2/rename', async (req, res) => {
       res.json({ success: true, newPath: newPrefix.replace(/\/$/, '') });
     } else {
       const parentParts = oldPath.split('/');
-      parentParts[parentParts.length - 1] = newName;
-      const destinationKey = parentParts.join('/');
+      parentParts[parentParts.length - 1] = trimmedNewName;
+      let destinationKey = parentParts.join('/');
+
+      if (destinationKey === oldPath) {
+        return res.json({ success: true, newPath: oldPath });
+      }
+
+      const existing = await findObjectConflict(client, bucketName, destinationKey, {
+        checkFolder: true,
+      });
+
+      if (existing) {
+        if (isKeepBoth) {
+          destinationKey = await resolveUniqueTargetKey(client, bucketName, destinationKey, false);
+        } else if (!isOverwriteConfirmed) {
+          return res.status(409).json({
+            error: 'Já existe um arquivo ou pasta com este nome no destino.',
+            code: 'FILE_EXISTS',
+            existing,
+          });
+        }
+      }
 
       const copyCommand = new CopyObjectCommand({
         Bucket: bucketName,
@@ -1047,7 +1213,18 @@ app.post('/api/r2/move', async (req, res) => {
     return res.status(400).json({ error: 'Parâmetros de movimentação íncompletos.' });
   }
 
-  const destPrefix = targetPath ? `${targetPath}/` : '';
+  const cleanTarget = (typeof targetPath === 'string' ? targetPath : '').replace(/^\/+|\/+$/g, '');
+  const destPrefix = cleanTarget ? `${cleanTarget}/` : '';
+
+  for (const sourcePath of paths) {
+    if (typeof sourcePath !== 'string' || !sourcePath.trim()) continue;
+    const cleanSource = sourcePath.replace(/^\/+|\/+$/g, '');
+    if (cleanTarget === cleanSource || cleanTarget.startsWith(`${cleanSource}/`)) {
+      return res.status(400).json({
+        error: 'Não é possível mover uma pasta para dentro de si mesma ou de suas subpastas.',
+      });
+    }
+  }
 
   try {
     await ensureBucketExists(bucketName);
@@ -1154,8 +1331,8 @@ app.get('/api/test-r2', async (req, res) => {
   res.json(diagnostics);
 });
 
-// Start Server for local development (not Vercel Serverless environment)
-if (!process.env.VERCEL) {
+// Start Server for local development (not Vercel Serverless or test environment)
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') {
   app.listen(PORT, () => {
     console.log(`Backend Server executing live on http://localhost:${PORT}`);
   });

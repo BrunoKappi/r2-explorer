@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { R2Item } from '../types';
+import { R2Item, ConflictExistingInfo } from '../types';
 import { useNavigationStore } from '../stores/navigationStore';
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE_URL = ((import.meta as any).env?.VITE_API_URL || '').replace(/\/$/, '');
 
 export function getSavedPassword(): string {
   return localStorage.getItem('r2_access_password') || '';
@@ -116,12 +116,39 @@ export const r2Service = {
   },
 
   /**
+   * Checks if any of the given destination paths already exist in the bucket
+   */
+  async checkConflicts(paths: string[]): Promise<ConflictExistingInfo[]> {
+    const bucket = useNavigationStore.getState().activeBucketName;
+    if (!bucket || paths.length === 0) {
+      return [];
+    }
+    const res = await fetchWithAuth('/api/r2/check-conflicts', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        bucketName: bucket,
+        paths,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Erro ao verificar conflitos no bucket.');
+    }
+    const data = await res.json();
+    return data.conflicts || [];
+  },
+
+  /**
    * Upload an object
    */
   async uploadObject(
     parentPath: string,
     fileObj: any, // either metadata or actual File
-    onProgress?: (progress: number) => void
+    onProgress?: (progress: number) => void,
+    options?: { conflictResolution?: 'overwrite' | 'keep_both' }
   ): Promise<R2Item> {
     const bucket = useNavigationStore.getState().activeBucketName;
     if (!bucket) {
@@ -143,6 +170,9 @@ export const r2Service = {
       formData.append('file', fileObj);
       formData.append('bucketName', bucket);
       formData.append('parentPath', parentPath);
+      if (options?.conflictResolution) {
+        formData.append('conflictResolution', options.conflictResolution);
+      }
 
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -198,6 +228,7 @@ export const r2Service = {
         bucketName: bucket,
         parentPath,
         fileName: fileObj.name,
+        ...(options?.conflictResolution ? { conflictResolution: options.conflictResolution } : {}),
       }),
     });
     if (!res.ok) {
@@ -211,7 +242,11 @@ export const r2Service = {
   /**
    * Renames a single object (file or folder).
    */
-  async renameObject(oldPath: string, newName: string): Promise<any> {
+  async renameObject(
+    oldPath: string,
+    newName: string,
+    options?: { conflictResolution?: 'overwrite' | 'keep_both' }
+  ): Promise<any> {
     const bucket = useNavigationStore.getState().activeBucketName;
     if (!bucket) {
       throw new Error('Bucket não selecionado.');
@@ -225,6 +260,7 @@ export const r2Service = {
         bucketName: bucket,
         oldPath,
         newName,
+        ...(options?.conflictResolution ? { conflictResolution: options.conflictResolution } : {}),
       }),
     });
     if (!res.ok) {

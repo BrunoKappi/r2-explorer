@@ -15,9 +15,10 @@ interface FileExplorerTableProps {
   sortedDisplayItems: R2Item[];
   allVisiblePaths: string[];
   allObjects?: R2Item[];
+  viewMode?: 'details' | 'icons-sm' | 'icons-md' | 'icons-lg' | 'icons-xl' | 'mosaic';
 }
 
-export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObjects }: FileExplorerTableProps) {
+export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObjects, viewMode: viewModeProp }: FileExplorerTableProps) {
   const { t } = useTranslation();
   const { 
     selectedPaths, 
@@ -26,8 +27,9 @@ export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObje
     sortColumn,
     sortDirection,
     setSort,
-    viewMode,
+    viewMode: storeViewMode,
   } = useNavigationStore();
+  const viewMode = viewModeProp ?? storeViewMode;
 
   const areAllSelected =
     sortedDisplayItems.length > 0 && selectedPaths.length === sortedDisplayItems.length;
@@ -50,10 +52,15 @@ export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObje
     const isSorted = sortColumn === col;
     return (
       <th
-        onClick={() => setSort(col)}
-        className={`px-3 py-2 ${textAlign === 'right' ? 'text-right' : 'text-left'} font-semibold text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer select-none group/col transition-colors ${widthClass || ''}`}
+        aria-sort={isSorted ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+        className={`px-3 py-2 ${textAlign === 'right' ? 'text-right' : 'text-left'} font-semibold text-zinc-400 select-none ${widthClass || ''}`}
       >
-        <div className={`flex items-center gap-1 ${textAlign === 'right' ? 'justify-end' : 'justify-start'}`}>
+        <button
+          type="button"
+          onClick={() => setSort(col)}
+          aria-label={`Ordenar por ${label}`}
+          className={`flex items-center gap-1 w-full hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer group/col transition-colors focus:outline-none focus:underline ${textAlign === 'right' ? 'justify-end' : 'justify-start'}`}
+        >
           <span>{label}</span>
           <span className={`inline-flex transition-all duration-150 ${isSorted ? 'opacity-100' : 'opacity-0 group-hover/col:opacity-100'}`}>
             {isSorted ? (
@@ -62,7 +69,7 @@ export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObje
               <ArrowUp size={11} className="text-zinc-350 dark:text-zinc-600" />
             )}
           </span>
-        </div>
+        </button>
       </th>
     );
   };
@@ -100,13 +107,17 @@ export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObje
   }
 
   return (
-    <div className="w-full relative select-none">
-      <table className="w-full border-collapse text-left select-none relative">
+    <div className="w-full max-w-full overflow-x-auto relative select-none">
+      <table className="w-full min-w-[640px] border-collapse text-left select-none relative">
         {/* Core Table Header */}
         <thead className="bg-zinc-50 dark:bg-zinc-950 border-b border-zinc-100 dark:border-zinc-800 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-550 uppercase tracking-wider sticky top-0 z-10 select-none transition-colors">
           <tr className="h-9">
             <th className="pl-4 pr-1 py-2 w-10 text-left font-semibold">
-              <div
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={areAllSelected}
+                aria-label="Selecionar todos os itens"
                 onClick={handleSelectAllClick}
                 className={`h-4 w-4 rounded-md border flex items-center justify-center transition-all duration-150 cursor-pointer ${
                   areAllSelected
@@ -119,7 +130,7 @@ export function FileExplorerTable({ sortedDisplayItems, allVisiblePaths, allObje
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
                 )}
-              </div>
+              </button>
             </th>
             {renderSortHeader(t('table.name'), 'name', 'left')}
             {renderSortHeader(t('table.type'), 'type', 'left', 'w-32')}

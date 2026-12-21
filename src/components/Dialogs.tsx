@@ -12,6 +12,7 @@ import DeleteModal from '../features/file-operations/DeleteModal';
 import DetailsModal from '../features/file-operations/DetailsModal';
 import MoveModal from '../features/file-operations/MoveModal';
 import UploadModal from '../features/uploads/UploadModal';
+import UploadConflictModal from '../features/uploads/UploadConflictModal';
 import StatsModal from '../features/file-operations/StatsModal';
 
 export default function Dialogs() {
@@ -25,6 +26,7 @@ export default function Dialogs() {
       {activeDialog === 'details' && <DetailsModal />}
       {activeDialog === 'move' && <MoveModal />}
       {activeDialog === 'upload' && <UploadModal />}
+      {activeDialog === 'upload_conflict' && <UploadConflictModal />}
       {activeDialog === 'stats' && <StatsModal />}
     </AnimatePresence>
   );

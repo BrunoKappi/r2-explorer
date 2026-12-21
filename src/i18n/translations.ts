@@ -2,8 +2,10 @@ export const resources = {
   en: {
     translation: {
       header: {
-        searchPlaceholder: "Search files...",
+        searchPlaceholder: "Search entire bucket (recursive)...",
         search: "Search",
+        clearSearch: "Clear search",
+        searchScopeBanner: "Recursive search across the entire bucket for \"{{query}}\"",
         viewPrefixes: "View prefixes as folders",
         viewPrefixesTooltip: "View the folder tree structure with delimiter '/' or list all objects recursively without delimiters.",
         themeDark: "Switch to dark theme",
@@ -37,7 +39,7 @@ export const resources = {
       emptyState: {
         noItemsFound: "No items found",
         emptyDirectory: "Empty Directory",
-        noResultsMatch: "No results match your search in this directory. Try resetting the filter.",
+        noResultsMatch: "No results match your search across the entire bucket. Try clearing or changing the search.",
         emptyBucketPrefix: "This Cloudflare R2 bucket prefix does not have any objects or files.",
         newFolder: "New Folder",
         uploadFile: "Upload File"
@@ -81,6 +83,7 @@ export const resources = {
         shareLink: "Share Link",
         downloadFolder: "Download Folder (.zip)",
         downloadFile: "Download File",
+        openFile: "Open file",
         properties: "Properties",
         delete: "Delete",
         newFolder: "New Folder",
@@ -109,7 +112,8 @@ export const resources = {
           title: "Rename Object",
           label: "Enter a new virtual path name:",
           newNamePlaceholder: "New name...",
-          renaming: "Renaming..."
+          renaming: "Renaming...",
+          publicLinkWarning: "Warning: renaming this item will cause its old public link to stop working."
         },
         move: {
           title: "Move Items",
@@ -117,7 +121,13 @@ export const resources = {
           targetsText_other: "Move {{count}} items to a virtual directory in the bucket:",
           filterPlaceholder: "Filter folder in tree...",
           rootNode: "{{bucketName}} (Root)",
-          moving: "Moving..."
+          moving: "Moving...",
+          origin: "Origin",
+          destination: "Destination",
+          selectDestination: "Select a destination folder",
+          selfMoveBlocked: "Cannot move a folder inside itself or its subfolders.",
+          sameNameWarning: "Warning: destination already contains item(s) with the same name: {{names}}",
+          publicLinkWarning: "Warning: moving this item will cause its old public link to stop working."
         },
         delete: {
           title: "Delete Items",
@@ -161,6 +171,18 @@ export const resources = {
           selectedFilesCount: "{{count}} file(s) selected for upload queue",
           uploading: "Uploading...",
           currentPath: "Target Directory"
+        },
+        conflict: {
+          title: "File Already Exists",
+          description: "An item named \"{{name}}\" already exists in this folder. Choose how to proceed:",
+          existingLabel: "Existing file",
+          newLabel: "New file",
+          size: "Size",
+          date: "Modified",
+          overwrite: "Overwrite",
+          keepBoth: "Keep both with suffix",
+          cancel: "Cancel",
+          applyToAll: "Apply this choice to the remaining {{remaining}} conflict(s)"
         }
       },
       uploadsPopup: {
@@ -183,15 +205,19 @@ export const resources = {
         moveSuccess: "Items moved successfully!",
         deleteSuccess: "Items deleted successfully!",
         folderCreated: "Virtual folder created successfully!",
-        uploadSuccess: "Upload completed!"
+        uploadSuccess: "Upload completed!",
+        uploadError: "Failed to upload file.",
+        copyError: "Failed to copy link."
       }
     }
   },
   "pt-BR": {
     translation: {
       header: {
-        searchPlaceholder: "Pesquisar arquivos...",
+        searchPlaceholder: "Buscar em todo o bucket (recursivo)...",
         search: "Buscar",
+        clearSearch: "Limpar busca",
+        searchScopeBanner: "Busca recursiva em todo o bucket para \"{{query}}\"",
         viewPrefixes: "Visualizar prefixos como pastas",
         viewPrefixesTooltip: "Mostra a estrutura em árvore usando o delimitador '/' ou lista todos os objetos de forma recursiva.",
         themeDark: "Mudar para tema escuro",
@@ -225,7 +251,7 @@ export const resources = {
       emptyState: {
         noItemsFound: "Nenhum item encontrado",
         emptyDirectory: "Diretório Vazio",
-        noResultsMatch: "Nenhum resultado corresponde à busca neste diretório. Tente redefinir o filtro.",
+        noResultsMatch: "Nenhum resultado corresponde à busca em todo o bucket. Tente limpar ou alterar o termo.",
         emptyBucketPrefix: "Este prefixo de bucket Cloudflare R2 não possui objetos ou arquivos.",
         newFolder: "Nova Pasta",
         uploadFile: "Enviar Arquivo"
@@ -269,6 +295,7 @@ export const resources = {
         shareLink: "Copiar Link Público",
         downloadFolder: "Baixar Pasta (.zip)",
         downloadFile: "Baixar Arquivo",
+        openFile: "Abrir arquivo",
         properties: "Propriedades",
         delete: "Excluir",
         newFolder: "Nova Pasta",
@@ -297,7 +324,8 @@ export const resources = {
           title: "Renomear Objeto",
           label: "Digite o novo caminho virtual do item:",
           newNamePlaceholder: "Novo nome...",
-          renaming: "Renomeando..."
+          renaming: "Renomeando...",
+          publicLinkWarning: "Aviso: ao renomear este item, o link público antigo deixará de funcionar."
         },
         move: {
           title: "Mover Itens",
@@ -305,7 +333,13 @@ export const resources = {
           targetsText_other: "Mover {{count}} itens para um diretório virtual no bucket:",
           filterPlaceholder: "Filtrar pasta na árvore...",
           rootNode: "{{bucketName}} (Raiz)",
-          moving: "Movendo..."
+          moving: "Movendo...",
+          origin: "Origem",
+          destination: "Destino",
+          selectDestination: "Selecione uma pasta de destino",
+          selfMoveBlocked: "Não é possível mover uma pasta para dentro de si mesma ou de suas subpastas.",
+          sameNameWarning: "Aviso: o destino já possui item(ns) com o mesmo nome: {{names}}",
+          publicLinkWarning: "Aviso: ao mover este item, o link público antigo deixará de funcionar."
         },
         delete: {
           title: "Excluir Itens",
@@ -349,6 +383,18 @@ export const resources = {
           selectedFilesCount: "{{count}} arquivo(s) selecionado(s) para fila",
           uploading: "Enviando...",
           currentPath: "Diretório de Destino"
+        },
+        conflict: {
+          title: "Arquivo já existe",
+          description: "Já existe um item chamado \"{{name}}\" nesta pasta. Escolha como deseja continuar:",
+          existingLabel: "Arquivo existente",
+          newLabel: "Novo arquivo",
+          size: "Tamanho",
+          date: "Data",
+          overwrite: "Sobrescrever",
+          keepBoth: "Manter os dois com sufixo",
+          cancel: "Cancelar",
+          applyToAll: "Aplicar esta escolha para os próximos {{remaining}} conflito(s)"
         }
       },
       uploadsPopup: {
@@ -371,15 +417,19 @@ export const resources = {
         moveSuccess: "Itens movidos com sucesso!",
         deleteSuccess: "Itens excluídos com sucesso!",
         folderCreated: "Pasta virtual criada com sucesso!",
-        uploadSuccess: "Carregamento concluído com sucesso!"
+        uploadSuccess: "Carregamento concluído com sucesso!",
+        uploadError: "Falha ao enviar arquivo.",
+        copyError: "Erro ao copiar link."
       }
     }
   },
   es: {
     translation: {
       header: {
-        searchPlaceholder: "Buscar archivos...",
+        searchPlaceholder: "Buscar en todo el bucket (recursivo)...",
         search: "Buscar",
+        clearSearch: "Limpiar búsqueda",
+        searchScopeBanner: "Búsqueda recursiva en todo el bucket para \"{{query}}\"",
         viewPrefixes: "Ver prefijos como carpetas",
         viewPrefixesTooltip: "Ver la estructura de carpetas usando el delimitador '/' o listar todos los objetos recursivamente.",
         themeDark: "Cambiar a tema oscuro",
@@ -413,7 +463,7 @@ export const resources = {
       emptyState: {
         noItemsFound: "No se encontraron elementos",
         emptyDirectory: "Directorio vacío",
-        noResultsMatch: "Ningún resultado coincide con su búsqueda en este directorio. Intente restablecer el filtro.",
+        noResultsMatch: "Ningún resultado coincide con su búsqueda en todo el bucket. Intente limpiar o cambiar el término.",
         emptyBucketPrefix: "Este prefijo de bucket de Cloudflare R2 no tiene ningún objeto o archivo.",
         newFolder: "Nueva carpeta",
         uploadFile: "Subir archivo"
@@ -457,6 +507,7 @@ export const resources = {
         shareLink: "Copiar Link Público",
         downloadFolder: "Descargar carpeta (.zip)",
         downloadFile: "Descargar archivo",
+        openFile: "Abrir archivo",
         properties: "Propiedades",
         delete: "Eliminar",
         newFolder: "Nueva carpeta",
@@ -485,7 +536,8 @@ export const resources = {
           title: "Renombrar Objeto",
           label: "Introduzca un nuevo nombre de camino virtual:",
           newNamePlaceholder: "Nuevo nombre...",
-          renaming: "Renonbrando..."
+          renaming: "Renonbrando...",
+          publicLinkWarning: "Aviso: al renombrar este elemento, el enlace público anterior dejará de funcionar."
         },
         move: {
           title: "Mover Elementos",
@@ -493,7 +545,13 @@ export const resources = {
           targetsText_other: "Mover {{count}} elementos a un directorio virtual en el bucket:",
           filterPlaceholder: "Filtrar carpeta en árbol...",
           rootNode: "{{bucketName}} (Raíz)",
-          moving: "Moviendo..."
+          moving: "Moviendo...",
+          origin: "Origen",
+          destination: "Destino",
+          selectDestination: "Seleccione una carpeta de destino",
+          selfMoveBlocked: "No se puede mover una carpeta dentro de sí misma o sus subcarpetas.",
+          sameNameWarning: "Aviso: el destino ya contiene elemento(s) con el mismo nombre: {{names}}",
+          publicLinkWarning: "Aviso: al mover este elemento, el enlace público anterior dejará de funcionar."
         },
         delete: {
           title: "Eliminar Elementos",
@@ -537,6 +595,18 @@ export const resources = {
           selectedFilesCount: "{{count}} archivo(s) seleccionado(s) para cola",
           uploading: "Subiendo...",
           currentPath: "Directorio de destino"
+        },
+        conflict: {
+          title: "El archivo ya existe",
+          description: "Ya existe un elemento llamado \"{{name}}\" en esta carpeta. Elija cómo continuar:",
+          existingLabel: "Archivo existente",
+          newLabel: "Nuevo archivo",
+          size: "Tamaño",
+          date: "Fecha",
+          overwrite: "Sobrescribir",
+          keepBoth: "Mantener ambos con sufijo",
+          cancel: "Cancelar",
+          applyToAll: "Aplicar esta elección a los próximos {{remaining}} conflicto(s)"
         }
       },
       uploadsPopup: {
@@ -559,15 +629,19 @@ export const resources = {
         moveSuccess: "¡Objetos movidos con éxito!",
         deleteSuccess: "¡Objetos eliminados con éxito!",
         folderCreated: "¡Carpeta virtual creada con éxito!",
-        uploadSuccess: "¡Subida completada!"
+        uploadSuccess: "¡Subida completada!",
+        uploadError: "Error al subir el archivo.",
+        copyError: "Error al copiar el enlace."
       }
     }
   },
   de: {
     translation: {
       header: {
-        searchPlaceholder: "Dateien suchen...",
+        searchPlaceholder: "Gesamten Bucket durchsuchen (rekursiv)...",
         search: "Suchen",
+        clearSearch: "Suche löschen",
+        searchScopeBanner: "Rekursive Suche im gesamten Bucket nach \"{{query}}\"",
         viewPrefixes: "Präfixe als Ordner anzeigen",
         viewPrefixesTooltip: "Zeigt die Ordnerstruktur mit dem Trennzeichen '/' an oder listet alle Objekte rekursiv ohne Trennzeichen auf.",
         themeDark: "Auf dunkles Design wechseln",
@@ -601,7 +675,7 @@ export const resources = {
       emptyState: {
         noItemsFound: "Keine Elemente gefunden",
         emptyDirectory: "Leeres Verzeichnis",
-        noResultsMatch: "Keine Ergebnisse entsprechen Ihrer Suche in diesem Verzeichnis. Versuchen Sie, den Filter zurückzusetzen.",
+        noResultsMatch: "Keine Ergebnisse entsprechen Ihrer Suche im gesamten Bucket. Versuchen Sie, den Filter zurückzusetzen.",
         emptyBucketPrefix: "Dieses Cloudflare R2-Bucket-Präfix enthält keine Objekte oder Dateien.",
         newFolder: "Neuer Ordner",
         uploadFile: "Datei hochladen"
@@ -645,6 +719,7 @@ export const resources = {
         shareLink: "Freigabelink kopieren",
         downloadFolder: "Ordner herunterladen (.zip)",
         downloadFile: "Datei herunterladen",
+        openFile: "Datei öffnen",
         properties: "Eigenschaften",
         delete: "Löschen",
         newFolder: "Neuer Ordner",
@@ -673,7 +748,8 @@ export const resources = {
           title: "Objekt umbenennen",
           label: "Geben Sie einen neuen virtuellen Pfadnamen ein:",
           newNamePlaceholder: "Neuer Name...",
-          renaming: "Benenne um..."
+          renaming: "Benenne um...",
+          publicLinkWarning: "Hinweis: Durch das Umbenennen funktioniert der alte öffentliche Link nicht mehr."
         },
         move: {
           title: "Elemente verschieben",
@@ -681,7 +757,13 @@ export const resources = {
           targetsText_other: "{{count}} Elemente in ein virtuelles Verzeichnis im Bucket verschieben:",
           filterPlaceholder: "Ordner im Baum filtern...",
           rootNode: "{{bucketName}} (Wurzel)",
-          moving: "Verschiebe..."
+          moving: "Verschiebe...",
+          origin: "Quelle",
+          destination: "Ziel",
+          selectDestination: "Zielordner auswählen",
+          selfMoveBlocked: "Ein Ordner kann nicht in sich selbst oder Unterordner verschoben werden.",
+          sameNameWarning: "Warnung: Das Ziel enthält bereits Elemente mit demselben Namen: {{names}}",
+          publicLinkWarning: "Hinweis: Durch das Verschieben funktioniert der alte öffentliche Link nicht mehr."
         },
         delete: {
           title: "Elemente löschen",
@@ -725,6 +807,18 @@ export const resources = {
           selectedFilesCount: "{{count}} Datei(en) für die Warteschlange ausgewählt",
           uploading: "Lade hoch...",
           currentPath: "Zielverzeichnis"
+        },
+        conflict: {
+          title: "Datei existiert bereits",
+          description: "Ein Element mit dem Namen \"{{name}}\" existiert bereits in diesem Ordner. Wählen Sie, wie fortgefahren werden soll:",
+          existingLabel: "Vorhandene Datei",
+          newLabel: "Neue Datei",
+          size: "Größe",
+          date: "Datum",
+          overwrite: "Überschreiben",
+          keepBoth: "Beide mit Suffix behalten",
+          cancel: "Abbrechen",
+          applyToAll: "Diese Auswahl auf die verbleibenden {{remaining}} Konflikte anwenden"
         }
       },
       uploadsPopup: {
@@ -747,15 +841,19 @@ export const resources = {
         moveSuccess: "Elemente erfolgreich verschoben!",
         deleteSuccess: "Elemente erfolgreich gelöscht!",
         folderCreated: "Virtueller Ordner erfolgreich erstellt!",
-        uploadSuccess: "Upload abgeschlossen!"
+        uploadSuccess: "Upload abgeschlossen!",
+        uploadError: "Fehler beim Hochladen.",
+        copyError: "Link konnte nicht kopiert werden."
       }
     }
   },
   fr: {
     translation: {
       header: {
-        searchPlaceholder: "Rechercher des fichiers...",
+        searchPlaceholder: "Rechercher dans tout le bucket (récursif)...",
         search: "Rechercher",
+        clearSearch: "Effacer la recherche",
+        searchScopeBanner: "Recherche récursive dans tout le bucket pour « {{query}} »",
         viewPrefixes: "Afficher les préfixes sous forme de dossiers",
         viewPrefixesTooltip: "Affiche l'arborescence des dossiers en utilisant le délimiteur '/' ou dresse la liste de tous les objets de manière récursive.",
         themeDark: "Passer au thème sombre",
@@ -789,7 +887,7 @@ export const resources = {
       emptyState: {
         noItemsFound: "Aucun élément trouvé",
         emptyDirectory: "Dossier vide",
-        noResultsMatch: "Aucun résultat ne correspond à votre recherche dans ce dossier. Essayez de réinitialiser le filtre.",
+        noResultsMatch: "Aucun résultat ne correspond à votre recherche dans tout le bucket. Essayez de réinitialiser le filtre.",
         emptyBucketPrefix: "Ce préfixe de bucket Cloudflare R2 ne contient aucun objet ou fichier.",
         newFolder: "Nouveau Dossier",
         uploadFile: "Transférer un fichier"
@@ -833,6 +931,7 @@ export const resources = {
         shareLink: "Copier le lien public CDN",
         downloadFolder: "Télécharger le dossier (.zip)",
         downloadFile: "Télécharger le fichier",
+        openFile: "Ouvrir le fichier",
         properties: "Propriétés",
         delete: "Supprimer",
         newFolder: "Nouveau dossier",
@@ -861,7 +960,8 @@ export const resources = {
           title: "Renommer l'objet",
           label: "Entrez un nouveau chemin virtuel pour l'objet :",
           newNamePlaceholder: "Nouveau nom...",
-          renaming: "Renommage..."
+          renaming: "Renommage...",
+          publicLinkWarning: "Avertissement : renommer cet élément rendra l'ancien lien public inutilisable."
         },
         move: {
           title: "Déplacer des éléments",
@@ -869,7 +969,13 @@ export const resources = {
           targetsText_other: "Déplacer {{count}} éléments vers un répertoire virtuel du bucket :",
           filterPlaceholder: "Filtrer le dossier dans l'arborescence...",
           rootNode: "{{bucketName}} (Racine)",
-          moving: "Déplacement..."
+          moving: "Déplacement...",
+          origin: "Origine",
+          destination: "Destination",
+          selectDestination: "Sélectionnez un dossier de destination",
+          selfMoveBlocked: "Impossible de déplacer un dossier dans lui-même ou ses sous-dossiers.",
+          sameNameWarning: "Attention : la destination contient déjà un ou plusieurs éléments du même nom : {{names}}",
+          publicLinkWarning: "Avertissement : déplacer cet élément rendra l'ancien lien public inutilisable."
         },
         delete: {
           title: "Supprimer des éléments",
@@ -913,6 +1019,18 @@ export const resources = {
           selectedFilesCount: "{{count}} fichier(s) sélectionné(s) pour la file d'attente",
           uploading: "Envoi en cours...",
           currentPath: "Répertoire de destination"
+        },
+        conflict: {
+          title: "Le fichier existe déjà",
+          description: "Un élément nommé \"{{name}}\" existe déjà dans ce dossier. Choisissez comment procéder :",
+          existingLabel: "Fichier existant",
+          newLabel: "Nouveau fichier",
+          size: "Taille",
+          date: "Date",
+          overwrite: "Écraser",
+          keepBoth: "Conserver les deux avec suffixe",
+          cancel: "Annuler",
+          applyToAll: "Appliquer ce choix aux {{remaining}} conflit(s) restant(s)"
         }
       },
       uploadsPopup: {
@@ -935,7 +1053,9 @@ export const resources = {
         moveSuccess: "Éléments déplacés avec succès !",
         deleteSuccess: "Éléments supprimés avec succès !",
         folderCreated: "Dossier virtuel créé avec succès !",
-        uploadSuccess: "Téléversement terminé !"
+        uploadSuccess: "Téléversement terminé !",
+        uploadError: "Échec du téléversement.",
+        copyError: "Impossible de copier le lien."
       }
     }
   }

@@ -9,11 +9,12 @@ import { Folder, X, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { r2Service } from '../../services/r2Service';
+import { invalidateBucketQueries } from '../../utils/queryInvalidation';
 import Backdrop from '../../components/Backdrop';
 
 export default function CreateFolderModal() {
   const { t } = useTranslation();
-  const { closeDialog, activeDialogTarget, currentPath } = useNavigationStore();
+  const { closeDialog, activeDialogTarget, currentPath, showToast } = useNavigationStore();
   const queryClient = useQueryClient();
   const [folderName, setFolderName] = useState('');
   const [error, setError] = useState('');
@@ -25,20 +26,22 @@ export default function CreateFolderModal() {
   const mutation = useMutation({
     mutationFn: async () => {
       if (!folderName.trim()) {
-        throw new Error('Folder name cannot be empty.');
+        throw new Error('O nome da pasta não pode ficar vazio.');
       }
       if (folderName.includes('/') || folderName.includes('\\')) {
-        throw new Error('Folder name cannot contain slashes or quotes.');
+        throw new Error('O nome da pasta não pode conter barras (/ ou \\).');
       }
       return r2Service.createFolder(targetParentPath, folderName.trim());
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['objects', useNavigationStore.getState().activeBucketName, currentPath] });
-      queryClient.invalidateQueries({ queryKey: ['folders-count'] });
+      invalidateBucketQueries(queryClient);
+      showToast(t('toasts.folderCreated'), 'success');
       closeDialog();
     },
     onError: (err: any) => {
-      setError(err?.message || 'An error occurred.');
+      const message = err?.message || 'An error occurred.';
+      setError(message);
+      showToast(message, 'error');
     }
   });
 
@@ -77,7 +80,7 @@ export default function CreateFolderModal() {
             ref={inputRef}
             type="text"
             required
-            placeholder="e.g. images, reports"
+            placeholder="ex.: imagens, relatorios"
             value={folderName}
             onChange={(e) => setFolderName(e.target.value)}
             disabled={mutation.isPending}

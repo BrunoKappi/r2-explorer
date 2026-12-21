@@ -269,7 +269,8 @@ export default function BatchActionBar() {
               <button
                 onClick={() => setIsExpanded(!isExpanded)}
                 className="flex items-center gap-0.5 sm:gap-1.5 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-all px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg cursor-pointer whitespace-nowrap flex-nowrap shrink-0"
-                title="Toggle selection details"
+                title="Alternar detalhes da seleção"
+                aria-label="Alternar detalhes da seleção"
               >
                 <span className="flex h-4 w-4 sm:h-5 sm:w-5 items-center justify-center rounded-full bg-zinc-800 text-[9px] font-mono font-bold text-zinc-400 shrink-0">
                   {selectedPaths.length}
@@ -330,7 +331,8 @@ export default function BatchActionBar() {
                     onClick={handleDownloadAll}
                     disabled={downloadingZip}
                     className={`h-8 px-1.5 sm:px-2.5 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-white transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap flex-nowrap shrink-0 ${downloadingZip ? 'opacity-65 pointer-events-none' : ''}`}
-                    title="Download selected items as a ZIP archive"
+                    title="Baixar itens selecionados em ZIP"
+                    aria-label="Baixar itens selecionados em ZIP"
                   >
                     <DownloadCloud size={12.5} className={`shrink-0 ${downloadingZip ? "animate-pulse" : ""}`} />
                     <span className="font-semibold whitespace-nowrap hidden lg:inline">{downloadingZip ? t('batchBar.compressing') : t('batchBar.downloadZip')}</span>
@@ -353,7 +355,8 @@ export default function BatchActionBar() {
                   {/* Cancel */}
                   <button
                     onClick={clearSelection}
-                    title="Clear selection"
+                    title="Limpar seleção"
+                    aria-label="Limpar seleção"
                     className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
                   >
                     <X size={12.5} className="shrink-0" />

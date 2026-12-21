@@ -8,8 +8,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Upload, X, Plus, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigationStore } from '../../stores/navigationStore';
-import { r2Service } from '../../services/r2Service';
 import { formatBytes } from '../../utils/fileUtils';
+import { startUploadWithConflictCheck } from '../../utils/uploadExecutor';
 import Backdrop from '../../components/Backdrop';
 
 interface ModalUploadItem {
@@ -21,11 +21,7 @@ export default function UploadModal() {
   const { t } = useTranslation();
   const { 
     closeDialog, 
-    currentPath, 
-    addUpload, 
-    updateUploadProgress,
-    setSkippedUploads,
-    clearSkippedUploads
+    currentPath,
   } = useNavigationStore();
   const queryClient = useQueryClient();
   
@@ -81,48 +77,19 @@ export default function UploadModal() {
     setIsUploading(true);
     setError('');
 
-    if (truncatedDetails) {
-      setSkippedUploads(truncatedDetails.skipped, truncatedDetails.total);
-    } else {
-      clearSkippedUploads();
-    }
-
-    const uploadPromises = selectedItems.map(async (item) => {
-      const uploadId = 'up-' + Math.random().toString(36).substring(2, 11);
-      
-      const parts = item.relativePath.split('/');
-      const fileParentRelPath = parts.slice(0, parts.length - 1).join('/');
-      const targetParentPath = currentPath 
-        ? (fileParentRelPath ? `${currentPath}/${fileParentRelPath}` : currentPath)
-        : fileParentRelPath;
-
-      addUpload({
-        id: uploadId,
-        name: item.relativePath,
-        size: item.file.size,
-        progress: 0,
-        status: 'uploading'
-      });
-
-      try {
-        await r2Service.uploadObject(targetParentPath, item.file, (progress) => {
-          updateUploadProgress(uploadId, progress, 'uploading');
-        });
-        updateUploadProgress(uploadId, 100, 'completed');
-      } catch (err) {
-        console.error('File upload failed inside modal:', err);
-        updateUploadProgress(uploadId, 0, 'failed');
+    try {
+      const itemsToUpload = truncatedDetails
+        ? selectedItems.slice(0, 100)
+        : selectedItems;
+      await startUploadWithConflictCheck(itemsToUpload, currentPath, queryClient);
+      if (useNavigationStore.getState().activeDialog === 'upload') {
+        closeDialog();
       }
-    });
-
-    closeDialog();
-
-    Promise.all(uploadPromises).then(() => {
-      queryClient.invalidateQueries({ queryKey: ['objects'] });
-      queryClient.invalidateQueries({ queryKey: ['folders-count'] });
-    }).catch((err) => {
-      console.error('Batch finalize failure:', err);
-    });
+    } catch (err: any) {
+      setError(err?.message || 'Erro ao verificar arquivos existentes.');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const totalSize = selectedItems.reduce((acc, curr) => acc + curr.file.size, 0);
@@ -166,7 +133,7 @@ export default function UploadModal() {
           >
             <Upload size={18} className="text-zinc-500 dark:text-zinc-400" />
             <span className="font-semibold text-zinc-700 dark:text-zinc-300">{t('modals.upload.selectFiles')}</span>
-            <span className="text-[10px] text-zinc-400 dark:text-zinc-550">Supports multiple files</span>
+            <span className="text-[10px] text-zinc-400 dark:text-zinc-550">Suporta múltiplos arquivos</span>
           </button>
 
           <button
@@ -176,7 +143,7 @@ export default function UploadModal() {
           >
             <Plus size={18} className="text-zinc-500 dark:text-zinc-400" />
             <span className="font-semibold text-zinc-700 dark:text-zinc-300">{t('modals.upload.selectFolder')}</span>
-            <span className="text-[10px] text-zinc-400 dark:text-zinc-550">Recursive upload</span>
+            <span className="text-[10px] text-zinc-400 dark:text-zinc-550">Envio recursivo</span>
           </button>
         </div>
 

@@ -9,6 +9,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { r2Service } from '../services/r2Service';
 import { R2Item } from '../types';
 import { UploadItem } from '../utils/fileUtils';
+import { startUploadWithConflictCheck } from '../utils/uploadExecutor';
 
 export function useFileExplorer() {
   const queryClient = useQueryClient();
@@ -20,10 +21,7 @@ export function useFileExplorer() {
     activeBucketName,
     clipboardPaths,
     clearSelection,
-    addUpload,
-    updateUploadProgress,
     viewPrefixesAsFolders,
-    setSkippedUploads,
     sortColumn,
     sortDirection,
   } = useNavigationStore();
@@ -112,49 +110,13 @@ export function useFileExplorer() {
     }
   };
 
-  // 5. Mass Upload execution
+  // 5. Mass Upload execution (with conflict check)
   const performUploadItems = async (uploadItems: UploadItem[]) => {
-    let itemsToUpload = uploadItems;
-    if (uploadItems.length > 100) {
-      setSkippedUploads(uploadItems.length - 100, uploadItems.length);
-      itemsToUpload = uploadItems.slice(0, 100);
+    try {
+      await startUploadWithConflictCheck(uploadItems, currentPath, queryClient);
+    } catch (err: any) {
+      showLocalToast(err?.message || 'Erro ao verificar conflitos no upload.');
     }
-
-    const uploadPromises = itemsToUpload.map(async (item) => {
-      const uploadId = 'up-' + Math.random().toString(36).substring(2, 11);
-
-      const parts = item.relativePath.split('/');
-      const fileParentRelPath = parts.slice(0, parts.length - 1).join('/');
-      const targetParentPath = currentPath
-        ? fileParentRelPath
-          ? `${currentPath}/${fileParentRelPath}`
-          : currentPath
-        : fileParentRelPath;
-
-      addUpload({
-        id: uploadId,
-        name: item.relativePath,
-        size: item.file.size,
-        progress: 0,
-        status: 'uploading',
-      });
-
-      try {
-        await r2Service.uploadObject(targetParentPath, item.file, (progress) => {
-          updateUploadProgress(uploadId, progress, 'uploading');
-        });
-        updateUploadProgress(uploadId, 100, 'completed');
-      } catch (err) {
-        console.error('File upload failed inside batch:', err);
-        updateUploadProgress(uploadId, 0, 'failed');
-      }
-    });
-
-    await Promise.all(uploadPromises);
-
-    // Invalidate react query to show the files on the screen automatically!
-    queryClient.invalidateQueries({ queryKey: ['objects'] });
-    queryClient.invalidateQueries({ queryKey: ['folders-count'] });
   };
 
   // 6. Search filter and partition folders & files alphabetically or dynamically

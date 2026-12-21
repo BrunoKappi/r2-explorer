@@ -38,3 +38,25 @@ export interface FileDetails {
   contentType: string;
   storageClass: string;
 }
+
+export type ConflictResolution = 'overwrite' | 'keep_both' | 'cancel';
+
+export interface ConflictExistingInfo {
+  path: string;
+  name: string;
+  type: 'file' | 'folder';
+  size?: number;
+  updatedAt: string;
+}
+
+export interface ConflictComparisonItem {
+  id: string;
+  targetPath: string;
+  existing: ConflictExistingInfo;
+  incoming: {
+    name: string;
+    type: 'file' | 'folder';
+    size?: number;
+    updatedAt: string;
+  };
+}

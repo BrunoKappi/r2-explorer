@@ -9,11 +9,12 @@ import { AlertTriangle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { r2Service } from '../../services/r2Service';
+import { invalidateBucketQueries } from '../../utils/queryInvalidation';
 import Backdrop from '../../components/Backdrop';
 
 export default function DeleteModal() {
   const { t } = useTranslation();
-  const { closeDialog, activeDialogTargets, currentPath, clearSelection } = useNavigationStore();
+  const { closeDialog, activeDialogTargets, currentPath, clearSelection, showToast } = useNavigationStore();
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
 
@@ -25,13 +26,15 @@ export default function DeleteModal() {
       await r2Service.deleteObjects(activeDialogTargets);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['objects', useNavigationStore.getState().activeBucketName, currentPath] });
-      queryClient.invalidateQueries({ queryKey: ['folders-count'] });
+      invalidateBucketQueries(queryClient);
+      showToast(t('toasts.deleteSuccess'), 'success');
       clearSelection();
       closeDialog();
     },
     onError: (err: any) => {
-      setError(err?.message || 'Failed to delete items.');
+      const message = err?.message || 'Failed to delete items.';
+      setError(message);
+      showToast(message, 'error');
     }
   });
 

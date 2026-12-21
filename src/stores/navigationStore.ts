@@ -4,7 +4,23 @@
  */
 
 import { create } from 'zustand';
-import { UploadProgress } from '../types';
+import { UploadProgress, ConflictComparisonItem } from '../types';
+import { ResolvedUploadEntry } from '../utils/conflictUtils';
+import {
+  normalizeFolderPath,
+  parseNavigationFromSearch,
+  pushNavigationUrl,
+  replaceNavigationUrl,
+} from '../utils/urlNavigation';
+
+export interface PendingUploadBatch {
+  readyToUpload: ResolvedUploadEntry[];
+  conflicts: Array<{
+    entry: ResolvedUploadEntry;
+    comparison: ConflictComparisonItem;
+  }>;
+  currentIndex: number;
+}
 
 interface ContextMenuState {
   isOpen: boolean;
@@ -28,12 +44,15 @@ interface NavigationState {
   contextMenu: ContextMenuState;
 
   // Dialog State Management
-  activeDialog: 'create_folder' | 'rename' | 'delete' | 'details' | 'move' | 'upload' | 'stats' | null;
+  activeDialog: 'create_folder' | 'rename' | 'delete' | 'details' | 'move' | 'upload' | 'stats' | 'upload_conflict' | null;
   activeDialogTarget: string | null; // Primary target path (e.g. item to preview or rename)
   activeDialogTargets: string[]; // Multi-target paths (e.g. items to delete or move in bulk)
+  pendingUploadBatch: PendingUploadBatch | null;
+  setPendingUploadBatch: (batch: PendingUploadBatch | null) => void;
 
   // Navigation Actions
   setCurrentPath: (path: string) => void;
+  syncNavigationFromUrl: (search: string) => void;
   setSearchQuery: (query: string) => void;
   setViewMode: (mode: 'details' | 'icons-sm' | 'icons-md' | 'icons-lg' | 'icons-xl' | 'mosaic') => void;
   setBuckets: (buckets: { name: string; createdAt: string }[]) => void;
@@ -41,7 +60,7 @@ interface NavigationState {
   
   // Dialog Actions
   openDialog: (
-    type: 'create_folder' | 'rename' | 'delete' | 'details' | 'move' | 'upload' | 'stats',
+    type: 'create_folder' | 'rename' | 'delete' | 'details' | 'move' | 'upload' | 'stats' | 'upload_conflict',
     target?: string | string[]
   ) => void;
   closeDialog: () => void;
@@ -84,32 +103,61 @@ interface NavigationState {
   // Theme State
   theme: 'light' | 'dark';
   toggleTheme: () => void;
+
+  // Global Toast State
+  toast: { message: string; type: 'success' | 'error' } | null;
+  showToast: (message: string, type?: 'success' | 'error') => void;
+  clearToast: () => void;
 }
+
+const getStorageItem = (key: string): string | null => {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+};
+
+const setStorageItem = (key: string, value: string): void => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const getSavedClipboard = (): string[] => {
   try {
-    const saved = localStorage.getItem('r2_explorer_clipboard');
+    const saved = getStorageItem('r2_explorer_clipboard');
     return saved ? JSON.parse(saved) : [];
   } catch {
     return [];
   }
 };
 
-export const useNavigationStore = create<NavigationState>((set) => ({
-  currentPath: '',
+const initialUrlState =
+  typeof window !== 'undefined'
+    ? parseNavigationFromSearch(window.location.search)
+    : { path: '', searchQuery: '' };
+
+export const useNavigationStore = create<NavigationState>((set, get) => ({
+  currentPath: initialUrlState.path,
   selectedPaths: [],
   lastSelectedPath: null,
-  searchQuery: '',
+  searchQuery: initialUrlState.searchQuery,
   activeUploads: [],
-  viewMode: (localStorage.getItem('viewMode') as NavigationState['viewMode']) || 'details',
+  viewMode: (getStorageItem('viewMode') as NavigationState['viewMode']) || 'details',
   buckets: [],
   activeBucketName: 'bkappi',
   clipboardPaths: getSavedClipboard(),
-  viewPrefixesAsFolders: localStorage.getItem('viewPrefixesAsFolders') !== 'false',
+  viewPrefixesAsFolders: getStorageItem('viewPrefixesAsFolders') !== 'false',
   skippedUploads: null,
   sortColumn: 'name',
   sortDirection: 'asc',
-  theme: (localStorage.getItem('theme') as 'light' | 'dark') || 'light',
+  theme: (getStorageItem('theme') as 'light' | 'dark') || 'light',
+  toast: null,
 
   // Context Menu Defaults
   contextMenu: {
@@ -124,31 +172,54 @@ export const useNavigationStore = create<NavigationState>((set) => ({
   activeDialog: null,
   activeDialogTarget: null,
   activeDialogTargets: [],
+  pendingUploadBatch: null,
+  setPendingUploadBatch: (batch) => set({ pendingUploadBatch: batch }),
 
-  setCurrentPath: (path) =>
+  setCurrentPath: (path) => {
+    const cleanPath = normalizeFolderPath(path);
+    pushNavigationUrl(cleanPath, '');
     set({
-      currentPath: path,
+      currentPath: cleanPath,
       selectedPaths: [], // Clear selection when navigating
       lastSelectedPath: null,
       searchQuery: '', // Clear query on directory shift
-    }),
+    });
+  },
 
-  setSearchQuery: (query) => set({ searchQuery: query }),
+  syncNavigationFromUrl: (search) => {
+    const { path, searchQuery } = parseNavigationFromSearch(search);
+    set({
+      currentPath: path,
+      searchQuery,
+      selectedPaths: [],
+      lastSelectedPath: null,
+    });
+  },
+
+  setSearchQuery: (query) => {
+    replaceNavigationUrl(get().currentPath, query);
+    set({ searchQuery: query });
+  },
 
   setViewMode: (mode) => {
-    localStorage.setItem('viewMode', mode);
+    setStorageItem('viewMode', mode);
     set({ viewMode: mode });
   },
 
   setBuckets: (buckets) => set({ buckets }),
 
-  setActiveBucketName: (bucketName) =>
+  setActiveBucketName: (bucketName) => {
+    const prevBucket = get().activeBucketName;
+    if (prevBucket !== bucketName) {
+      pushNavigationUrl('', '');
+    }
     set({
       activeBucketName: bucketName,
-      currentPath: '', // Reset to root of bucket when switching buckets
+      currentPath: prevBucket !== bucketName ? '' : get().currentPath,
       selectedPaths: [],
       lastSelectedPath: null,
-    }),
+    });
+  },
 
   openDialog: (type, target) =>
     set(() => {
@@ -303,7 +374,7 @@ export const useNavigationStore = create<NavigationState>((set) => ({
     }),
 
   setViewPrefixesAsFolders: (val: boolean) => {
-    localStorage.setItem('viewPrefixesAsFolders', String(val));
+    setStorageItem('viewPrefixesAsFolders', String(val));
     set({ viewPrefixesAsFolders: val });
   },
 
@@ -324,7 +395,7 @@ export const useNavigationStore = create<NavigationState>((set) => ({
   toggleTheme: () =>
     set((state) => {
       const nextTheme = state.theme === 'light' ? 'dark' : 'light';
-      localStorage.setItem('theme', nextTheme);
+      setStorageItem('theme', nextTheme);
       const root = window.document.documentElement;
       if (nextTheme === 'dark') {
         root.classList.add('dark');
@@ -333,6 +404,19 @@ export const useNavigationStore = create<NavigationState>((set) => ({
       }
       return { theme: nextTheme };
     }),
+
+  showToast: (message, type = 'success') => {
+    set({ toast: { message, type } });
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        set((state) =>
+          state.toast?.message === message ? { toast: null } : state
+        );
+      }, 3500);
+    }
+  },
+
+  clearToast: () => set({ toast: null }),
 }));
 
 if (typeof window !== 'undefined') {
@@ -345,6 +429,10 @@ if (typeof window !== 'undefined') {
         console.error('Failed to parse clipboard from storage event', err);
       }
     }
+  });
+
+  window.addEventListener('popstate', () => {
+    useNavigationStore.getState().syncNavigationFromUrl(window.location.search);
   });
 }
 

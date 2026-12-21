@@ -20,12 +20,16 @@ export default function StatsModal() {
   const { data: allFiles = [], isLoading: isLoadingFiles } = useQuery<any[]>({
     queryKey: ['all-files-recursive', activeBucketName],
     queryFn: () => r2Service.getAllFilesRecursively(),
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   // 2. Fetch all folders
   const { data: allFolders = [], isLoading: isLoadingFolders } = useQuery<any[]>({
     queryKey: ['folders-count', activeBucketName],
     queryFn: () => r2Service.getAllFolders(),
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const totalFiles = allFiles.length;
@@ -62,7 +66,7 @@ export default function StatsModal() {
         ) : (
           <div className="bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200/60 dark:border-zinc-800 p-4 rounded-xl flex flex-col gap-3 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-zinc-500 dark:text-zinc-400">Bucket Name</span>
+              <span className="text-zinc-500 dark:text-zinc-400">Nome do Bucket</span>
               <span className="text-zinc-900 dark:text-zinc-100 font-mono font-bold">{activeBucketName || 'bkappi'}</span>
             </div>
             <div className="flex items-center justify-between">
@@ -88,7 +92,7 @@ export default function StatsModal() {
                 ></div>
               </div>
               <div className="flex justify-end text-[9px] text-zinc-400 dark:text-zinc-505 font-mono">
-                S3 Flat: {percentageStr} used
+                Uso estimado: {percentageStr}
               </div>
             </div>
           </div>

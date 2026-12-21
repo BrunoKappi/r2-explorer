@@ -9,7 +9,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { R2Item } from "../types";
 import { useNavigationStore } from "../stores/navigationStore";
 import { r2Service } from "../services/r2Service";
-import { formatBytes, getReadableType, getShareUrl } from "../utils/fileUtils";
+import { formatBytes, getReadableType, getShareUrl, fixMojibake } from "../utils/fileUtils";
+import { invalidateBucketQueries } from "../utils/queryInvalidation";
 
 interface FileGridCardProps {
   key?: string;
@@ -198,18 +199,14 @@ export default function FileGridCard({
 
     try {
       await r2Service.moveObjects(pathsToMove, item.path);
-      const bucketName = activeBucketName || "bkappi";
-      queryClient.invalidateQueries({
-        queryKey: ["objects", bucketName, currentPath],
-      });
-      queryClient.invalidateQueries({ queryKey: ["folders-tree", bucketName] });
-      queryClient.invalidateQueries({ queryKey: ["folders-count"] });
+      invalidateBucketQueries(queryClient);
+      useNavigationStore.getState().showToast('Itens movidos com sucesso!', 'success');
 
       if (isDraggedSelected) {
         useNavigationStore.getState().clearSelection();
       }
     } catch (err: any) {
-      alert(err?.message || "Error moving item.");
+      useNavigationStore.getState().showToast(err?.message || "Erro ao mover item.", 'error');
     }
   };
 
@@ -262,7 +259,11 @@ export default function FileGridCard({
       >
         {/* Floating Checkbox (visible on hover or if selected) */}
         <div className="no-row-click flex items-center shrink-0">
-          <div
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isSelected}
+            aria-label={`Selecionar ${fixMojibake(item.name)}`}
             onClick={handleSelect}
             className={`custom-checkbox h-3.5 w-3.5 rounded-md border flex items-center justify-center transition-all duration-150 cursor-pointer ${
               isSelected 
@@ -276,7 +277,7 @@ export default function FileGridCard({
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             )}
-          </div>
+          </button>
         </div>
 
         {/* Small thumbnail or icon */}
@@ -334,15 +335,173 @@ export default function FileGridCard({
       showSubtext: true,
       imageStyle: 'w-full h-full object-cover',
     },
-    'mosaic': {
-      cardHeight: 'h-36 flex-grow min-w-[140px] max-w-[360px]',
-      previewSize: 'w-full h-24',
-      iconSize: 32,
-      imagePading: 'p-0',
-      showSubtext: true,
-      imageStyle: 'w-full h-full object-cover',
-    },
   };
+
+  if (viewMode === 'mosaic') {
+    const rawDisplay = searchQuery && !isFolder ? fixMojibake(item.path) : fixMojibake(item.name);
+    const displayName = isFolder
+      ? (rawDisplay.endsWith("/") ? rawDisplay : `${rawDisplay}/`)
+      : rawDisplay;
+    const itemTypeLabel = isFolder
+      ? "Pasta"
+      : getReadableType(item.mimeType, item.name);
+    const sizeOrItemsLabel = isFolder
+      ? `${folderFilesCount} ${folderFilesCount === 1 ? 'item' : 'itens'}`
+      : formatBytes(item.size);
+
+    const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (isFolder) {
+          setCurrentPath(item.path);
+        } else {
+          openDialog("details", item.path);
+        }
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        selectPath(item.path, {
+          ctrlKey: e.ctrlKey || e.metaKey,
+          shiftKey: e.shiftKey,
+          allVisiblePaths,
+        });
+      }
+    };
+
+    return (
+      <div
+        id={`file-row-${item.id.replace(/[^a-zA-Z0-9]/g, "-")}`}
+        data-explorer-row="true"
+        data-path={item.path}
+        data-item-type={item.type}
+        tabIndex={0}
+        draggable={draggable}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        onMouseDown={handleMouseDown}
+        onMouseLeave={handleMouseLeave}
+        onClick={handleCardClick}
+        onDoubleClick={handleCardDoubleClick}
+        onKeyDown={handleCardKeyDown}
+        onContextMenu={handleRightClick}
+        className={`group border rounded-xl cursor-pointer transition-all select-none flex items-center gap-3 p-3 text-[12px] min-h-[84px] flex-grow min-w-[260px] max-w-[420px] focus:outline-none focus:ring-2 focus:ring-blue-500/70 ${
+          isDragOverRow
+            ? "bg-blue-100/25 dark:bg-blue-950/35 ring-2 ring-blue-500/80 ring-dashed border-transparent"
+            : isSelected
+              ? "bg-blue-50/30 dark:bg-blue-950/20 border-blue-300 dark:border-blue-900 ring-1 ring-blue-300/40 dark:ring-blue-800/40"
+              : isFolder
+                ? "bg-blue-50/20 dark:bg-blue-950/10 border-blue-200/70 dark:border-blue-900/40 hover:border-blue-300 dark:hover:border-blue-800 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 text-zinc-700 dark:text-zinc-300"
+                : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50/40 dark:hover:bg-zinc-800/10 hover:text-zinc-900 dark:hover:text-zinc-200"
+        }`}
+      >
+        {/* Checkbox */}
+        <div className="no-row-click flex items-center shrink-0">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isSelected}
+            aria-label={`Selecionar ${fixMojibake(item.name)}`}
+            onClick={handleSelect}
+            className={`custom-checkbox h-4 w-4 rounded-md border flex items-center justify-center transition-all duration-150 cursor-pointer shadow-3xs ${
+              isSelected
+                ? "bg-zinc-800 border-zinc-800 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-900"
+                : "border-zinc-300 hover:border-zinc-400 bg-white dark:border-zinc-700 dark:bg-zinc-950 opacity-0 group-hover:opacity-100"
+            }`}
+            data-state={isSelected ? "selected" : "unchecked"}
+          >
+            {isSelected && (
+              <svg className="w-2.5 h-2.5 stroke-2 stroke-current" viewBox="0 0 24 24" fill="none">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            )}
+          </button>
+        </div>
+
+        {/* Thumbnail / Icon */}
+        <div className={`w-14 h-14 flex items-center justify-center border rounded-xl overflow-hidden shrink-0 select-none transition-all ${
+          isFolder
+            ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-200/80 dark:border-blue-900/50"
+            : "bg-zinc-50/60 dark:bg-zinc-950/40 border-zinc-200 dark:border-zinc-800"
+        }`}>
+          {hasPreview ? (
+            <img
+              src={item.publicUrl || shareUrl}
+              alt={item.name}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            getGridIcon(item.mimeType, isSelected, 28)
+          )}
+        </div>
+
+        {/* Full Name, Type, Size/Items */}
+        <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5 text-left">
+          {isFolder ? (
+            <button
+              type="button"
+              title={displayName}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCurrentPath(item.path);
+              }}
+              className="text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer truncate max-w-full text-left block focus:outline-none focus:underline"
+            >
+              {displayName}
+            </button>
+          ) : (
+            <span
+              title={displayName}
+              className="truncate max-w-full block font-medium text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white leading-tight"
+            >
+              {displayName}
+            </span>
+          )}
+
+          <div className="flex items-center gap-2 text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
+            <span className="truncate">{itemTypeLabel}</span>
+            <span className="text-zinc-300 dark:text-zinc-700">•</span>
+            <span className="font-mono shrink-0">{sizeOrItemsLabel}</span>
+          </div>
+          {searchQuery && item.parentPath && (
+            <span
+              title={fixMojibake(item.path)}
+              className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 truncate"
+            >
+              /{fixMojibake(item.parentPath)}
+            </span>
+          )}
+        </div>
+
+        {/* Options menu button equivalent to Details list */}
+        <div className="no-row-click shrink-0 self-start">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              openContextMenu(
+                rect.left,
+                rect.bottom + window.scrollY,
+                item.path,
+                item.type,
+              );
+            }}
+            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-650 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+            title="Opções"
+            aria-label={`Opções para ${fixMojibake(item.name)}`}
+          >
+            <span className="font-bold text-sm tracking-widest text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
+              ···
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const conf = sizes[viewMode as keyof typeof sizes] || sizes['icons-md'];
 
@@ -371,7 +530,11 @@ export default function FileGridCard({
     >
       {/* Absolute Checkbox top-left */}
       <div className="absolute top-2.5 left-2.5 no-row-click z-10">
-        <div
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={isSelected}
+          aria-label={`Selecionar ${fixMojibake(item.name)}`}
           onClick={handleSelect}
           className={`custom-checkbox h-4 w-4 rounded-md border flex items-center justify-center transition-all duration-150 cursor-pointer shadow-3xs ${
             isSelected 
@@ -385,7 +548,7 @@ export default function FileGridCard({
               <polyline points="20 6 9 17 4 12" />
             </svg>
           )}
-        </div>
+        </button>
       </div>
 
       {/* Centered Preview Container */}

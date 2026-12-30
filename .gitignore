@@ -21,3 +21,21 @@ kb_database.md
 .claudeignore
 agentsIgnore
 configFiles
+# TypeScript cache
+*.tsbuildinfo
+
+# Vercel
+.vercel/
+
+# Nesting, Graphify & AI Agents
+git
+**/graphify-out/
+**/.agents/
+**/kb_database.md
+**/configFiles
+**/agentsIgnore
+**/git
+**/.antigravityignore
+**/.claudeignore
+**/.geminiignore
+**/.graphifyignore

@@ -8,6 +8,7 @@ import path from 'path';
 import multer from 'multer';
 import { Writable } from 'stream';
 import cors from 'cors';
+import { timingSafeEqual } from 'crypto';
 import { ZipArchive } from 'archiver';
 import {
   S3Client,
@@ -43,12 +44,17 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
       'http://localhost:3000'
     ];
 
-app.use(cors({
+const corsMiddleware = cors({
   origin: allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Access-Password']
-}));
+});
+// Agent routes are server-to-server only: no CORS headers are emitted for them.
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/agent')) return next();
+  return corsMiddleware(req, res, next);
+});
 
 // Enable JSON bodies with limit up to 50MB
 app.use(express.json({ limit: '50mb' }));
@@ -1284,6 +1290,425 @@ app.post('/api/r2/move', async (req, res) => {
     res.status(500).json({ error: error.message || 'Falha ao movimentar arquivos.' });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Agent API (/api/agent/*): server-to-server access for Bruno's Muse.
+// Auth: dedicated AGENT_API_KEY env var (backend only), sent as
+// "X-Agent-Key: <key>" or "Authorization: Bearer <key>".
+// No CORS is emitted for these routes. Deletion additionally requires
+// { "confirm": true } and, by connector policy, Bruno's explicit
+// confirmation in conversation before the agent calls it.
+// ---------------------------------------------------------------------------
+
+const agentRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function agentKeyMatches(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function checkAgentAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const expected = sanitizeValue(process.env.AGENT_API_KEY, '');
+  if (!expected) {
+    return res.status(503).json({ error: 'Agent API não configurada (AGENT_API_KEY ausente).', code: 'AGENT_NOT_CONFIGURED' });
+  }
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const provided = sanitizeValue((req.headers['x-agent-key'] as string) || bearer);
+  if (!provided || !agentKeyMatches(provided, expected)) {
+    return res.status(401).json({ error: 'Chave de agente inválida ou ausente.', code: 'AGENT_UNAUTHORIZED' });
+  }
+  // Best-effort per-instance rate limit (serverless instances are ephemeral).
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  const bucket = agentRateBuckets.get(ip);
+  if (!bucket || bucket.resetAt < now) {
+    agentRateBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+  } else if (++bucket.count > 240) {
+    return res.status(429).json({ error: 'Muitas requisições do agente. Tente em instantes.', code: 'AGENT_RATE_LIMITED' });
+  }
+  if (req.method !== 'GET') {
+    console.log(`[AGENT] ${req.method} ${req.path}`);
+  }
+  next();
+}
+
+function cleanAgentPath(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/^\/+|\/+$/g, '').trim();
+  if (clean.split('/').some((part) => part === '..' || part === '.')) return null;
+  return clean;
+}
+
+function agentBucket(): string {
+  return resolveActualBucketName(process.env.R2_BUCKET_NAME);
+}
+
+async function listAllAgentObjects(bucketName: string, prefix: string): Promise<any[]> {
+  const client = getR2Client();
+  const contents: any[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const response = await client.send(new ListObjectsV2Command({
+      Bucket: bucketName,
+      Prefix: prefix,
+      ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+    }));
+    contents.push(...(response.Contents || []));
+    continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (continuationToken);
+  return contents;
+}
+
+function agentFileItem(bucketName: string, obj: any) {
+  const parts = String(obj.Key).split('/');
+  return {
+    path: obj.Key,
+    name: parts[parts.length - 1],
+    type: 'file',
+    parentPath: parts.slice(0, -1).join('/'),
+    size: obj.Size,
+    mimeType: getMIMETypeFromExtension(parts[parts.length - 1]),
+    updatedAt: obj.LastModified?.toISOString?.() || obj.LastModified || null,
+    etag: obj.ETag,
+    publicUrl: getPublicUrlForObject(bucketName, obj.Key),
+  };
+}
+
+function agentConflict(res: express.Response, existing: ExistingObjectInfo) {
+  return res.status(409).json({
+    error: 'Já existe um arquivo ou pasta com este nome no destino.',
+    code: 'FILE_EXISTS',
+    existing,
+  });
+}
+
+app.use('/api/agent', checkAgentAuth);
+
+app.get('/api/agent/health', (_req, res) => {
+  res.json({ ok: true, service: 'bkappi-bucket-agent', bucketConfigured: Boolean(agentBucket()) });
+});
+
+app.get('/api/agent/list', async (req, res) => {
+  const bucketName = agentBucket();
+  const prefix = cleanAgentPath(req.query.prefix ?? '');
+  if (!bucketName || prefix === null) return res.status(400).json({ error: 'Parâmetros inválidos.' });
+  try {
+    await ensureBucketExists(bucketName);
+    const client = getR2Client();
+    const listPrefix = prefix ? `${prefix}/` : '';
+    const response = await client.send(new ListObjectsV2Command({
+      Bucket: bucketName, Prefix: listPrefix, Delimiter: '/',
+    }));
+    const folders = (response.CommonPrefixes || [])
+      .map((cp: any) => String(cp.Prefix || '').replace(/\/$/, ''))
+      .filter(Boolean)
+      .map((folderPath: string) => ({
+        path: folderPath,
+        name: folderPath.split('/').pop(),
+        type: 'folder',
+        parentPath: folderPath.split('/').slice(0, -1).join('/'),
+      }));
+    const files = (response.Contents || [])
+      .filter((obj: any) => obj.Key && obj.Key !== listPrefix && !obj.Key.endsWith('/'))
+      .map((obj: any) => agentFileItem(bucketName, obj));
+    res.json({ prefix, folders, files });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha ao listar objetos.' });
+  }
+});
+
+app.get('/api/agent/tree', async (req, res) => {
+  const bucketName = agentBucket();
+  const prefix = cleanAgentPath(req.query.prefix ?? '');
+  if (!bucketName || prefix === null) return res.status(400).json({ error: 'Parâmetros inválidos.' });
+  try {
+    await ensureBucketExists(bucketName);
+    const contents = await listAllAgentObjects(bucketName, prefix ? `${prefix}/` : '');
+    const folderPaths = new Set<string>();
+    const files: any[] = [];
+    for (const obj of contents) {
+      if (!obj.Key) continue;
+      const parts = obj.Key.split('/');
+      for (let i = 1; i < parts.length; i++) folderPaths.add(parts.slice(0, i).join('/'));
+      if (!obj.Key.endsWith('/')) files.push(agentFileItem(bucketName, obj));
+    }
+    res.json({
+      prefix,
+      folders: Array.from(folderPaths).sort().map((path) => ({ path, name: path.split('/').pop(), type: 'folder' })),
+      files,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha ao montar a árvore.' });
+  }
+});
+
+app.get('/api/agent/search', async (req, res) => {
+  const bucketName = agentBucket();
+  const term = fixMojibake(String(req.query.q || '')).toLowerCase();
+  if (!bucketName || !term) return res.status(400).json({ error: 'Informe q com o termo de busca.' });
+  try {
+    await ensureBucketExists(bucketName);
+    const contents = await listAllAgentObjects(bucketName, '');
+    const results = contents
+      .filter((obj: any) => obj.Key && !obj.Key.endsWith('/'))
+      .filter((obj: any) => obj.Key.toLowerCase().includes(term) || fixMojibake(obj.Key).toLowerCase().includes(term))
+      .map((obj: any) => agentFileItem(bucketName, obj));
+    res.json({ query: req.query.q, results });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha na busca.' });
+  }
+});
+
+app.get('/api/agent/metadata', async (req, res) => {
+  const bucketName = agentBucket();
+  const targetPath = cleanAgentPath(req.query.path ?? '');
+  if (!bucketName || !targetPath) return res.status(400).json({ error: 'Informe path.' });
+  try {
+    await ensureBucketExists(bucketName);
+    const existing = await findObjectConflict(getR2Client(), bucketName, targetPath, { checkFolder: true });
+    if (!existing) return res.status(404).json({ error: 'Item não encontrado.', code: 'NOT_FOUND' });
+    res.json({ ...existing, publicUrl: existing.type === 'file' ? getPublicUrlForObject(bucketName, targetPath) : null });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha ao ler metadados.' });
+  }
+});
+
+app.get('/api/agent/public-url', (req, res) => {
+  const bucketName = agentBucket();
+  const targetPath = cleanAgentPath(req.query.path ?? '');
+  if (!bucketName || !targetPath) return res.status(400).json({ error: 'Informe path.' });
+  res.json({ path: targetPath, publicUrl: getPublicUrlForObject(bucketName, targetPath) });
+});
+
+app.post('/api/agent/folder', async (req, res) => {
+  const bucketName = agentBucket();
+  const targetPath = cleanAgentPath(req.body?.path ?? '');
+  if (!bucketName || !targetPath) return res.status(400).json({ error: 'Informe path da pasta.' });
+  try {
+    await ensureBucketExists(bucketName);
+    const client = getR2Client();
+    const existing = await findObjectConflict(client, bucketName, targetPath, { checkFolder: true });
+    if (existing) return agentConflict(res, existing);
+    await client.send(new PutObjectCommand({
+      Bucket: bucketName, Key: `${targetPath}/`, Body: '', ContentType: 'application/x-directory',
+    }));
+    res.status(201).json({ success: true, folder: { path: targetPath, name: targetPath.split('/').pop(), type: 'folder' } });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha ao criar pasta.' });
+  }
+});
+
+async function agentPutFile(
+  res: express.Response,
+  bucketName: string,
+  requestedKey: string,
+  body: Buffer,
+  contentType: string,
+  overwrite: boolean,
+  keepBoth: boolean,
+) {
+  const client = getR2Client();
+  let finalKey = requestedKey;
+  const existing = await findObjectConflict(client, bucketName, requestedKey, { checkFolder: true });
+  if (existing) {
+    if (keepBoth) {
+      finalKey = await resolveUniqueTargetKey(client, bucketName, requestedKey, false);
+    } else if (!overwrite) {
+      return agentConflict(res, existing);
+    }
+  }
+  await client.send(new PutObjectCommand({
+    Bucket: bucketName, Key: finalKey, Body: body, ContentType: contentType,
+  }));
+  const name = finalKey.split('/').pop() || finalKey;
+  return res.status(201).json({
+    success: true,
+    file: {
+      path: finalKey, name, type: 'file',
+      parentPath: finalKey.split('/').slice(0, -1).join('/'),
+      size: body.length, mimeType: contentType,
+      publicUrl: getPublicUrlForObject(bucketName, finalKey),
+    },
+  });
+}
+
+app.post('/api/agent/upload', upload.single('file'), async (req, res) => {
+  const bucketName = agentBucket();
+  const parentPath = cleanAgentPath(req.body?.parentPath ?? '');
+  if (!bucketName || parentPath === null || !req.file) {
+    return res.status(400).json({ error: 'Envie file (multipart) e parentPath opcional.' });
+  }
+  try {
+    await ensureBucketExists(bucketName);
+    const cleanName = fixMojibake(req.file.originalname);
+    const requestedKey = parentPath ? `${parentPath}/${cleanName}` : cleanName;
+    return await agentPutFile(
+      res, bucketName, requestedKey, req.file.buffer,
+      req.file.mimetype || getMIMETypeFromExtension(cleanName),
+      req.body?.overwrite === true || req.body?.overwrite === 'true',
+      req.body?.keepBoth === true || req.body?.keepBoth === 'true',
+    );
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Falha no upload.' });
+  }
+});
+
+app.post('/api/agent/create-file', async (req, res) => {
+  const bucketName = agentBucket();
+  const targetPath = cleanAgentPath(req.body?.path ?? '');
+  const content = req.body?.content;
+  if (!bucketName || !targetPath || typeof content !== 'string') {
+    return res.status(400).json({ error: 'Informe path e content (texto).' });
+  }
+  try {
+    await ensureBucketExists(bucketName);
+    const encoding = req.body?.encoding === 'base64' ? 'base64' : 'utf8';
+    return await agentPutFile(
+      res, bucketName, targetPath, Buffer.from(content, encoding),
+      String(req.body?.contentType || getMIMETypeFromExtension(targetPath)),
+      req.body?.overwrite === true,
+      req.body?.keepBoth === true,
+    );
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Falha ao criar arquivo.' });
+  }
+});
+
+async function agentTransfer(
+  res: express.Response,
+  sources: string[],
+  destinationFor: (source: string) => string,
+  mode: 'copy' | 'move',
+  overwrite: boolean,
+) {
+  const bucketName = agentBucket();
+  const client = getR2Client();
+  await ensureBucketExists(bucketName);
+  // Plan first: resolve every object and destination, and refuse the whole
+  // batch on any conflict before writing anything.
+  const plan: { sourceKey: string; destinationKey: string }[] = [];
+  for (const source of sources) {
+    const destination = destinationFor(source);
+    if (destination === source) continue;
+    if (destination.startsWith(`${source}/`)) {
+      return res.status(400).json({ error: 'Não é possível mover/copiar uma pasta para dentro de si mesma.' });
+    }
+    const contents = await listAllAgentObjects(bucketName, source);
+    const exact = contents.filter((o: any) => o.Key === source);
+    const children = contents.filter((o: any) => o.Key?.startsWith(`${source}/`));
+    if (exact.length === 0 && children.length === 0) {
+      return res.status(404).json({ error: `Item não encontrado: ${source}`, code: 'NOT_FOUND' });
+    }
+    const existing = await findObjectConflict(client, bucketName, destination, { checkFolder: true });
+    if (existing && !overwrite) return agentConflict(res, existing);
+    for (const obj of [...exact, ...children]) {
+      plan.push({
+        sourceKey: obj.Key,
+        destinationKey: obj.Key === source ? destination : `${destination}${obj.Key.substring(source.length)}`,
+      });
+    }
+  }
+  for (const step of plan) {
+    await client.send(new CopyObjectCommand({
+      Bucket: bucketName,
+      CopySource: encodeURIComponent(`${bucketName}/${step.sourceKey}`),
+      Key: step.destinationKey,
+    }));
+    if (mode === 'move') {
+      await client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: step.sourceKey }));
+    }
+  }
+  return res.json({ success: true, mode, transferred: plan.length, items: plan });
+}
+
+function cleanAgentPaths(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null;
+  const cleaned = value.map((v) => cleanAgentPath(v));
+  if (cleaned.some((v) => !v)) return null;
+  return cleaned as string[];
+}
+
+app.post('/api/agent/rename', async (req, res) => {
+  const oldPath = cleanAgentPath(req.body?.oldPath ?? '');
+  const newName = String(req.body?.newName || '').trim();
+  if (!oldPath || !newName || newName.includes('/') || newName.includes('\\')) {
+    return res.status(400).json({ error: 'Informe oldPath e newName válido.' });
+  }
+  const parent = oldPath.split('/').slice(0, -1).join('/');
+  const destination = parent ? `${parent}/${newName}` : newName;
+  try {
+    return await agentTransfer(res, [oldPath], () => destination, 'move', req.body?.overwrite === true);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Falha ao renomear.' });
+  }
+});
+
+app.post('/api/agent/move', async (req, res) => {
+  const paths = cleanAgentPaths(req.body?.paths);
+  const targetPath = cleanAgentPath(req.body?.targetPath ?? '');
+  if (!paths || targetPath === null) return res.status(400).json({ error: 'Informe paths e targetPath.' });
+  try {
+    return await agentTransfer(
+      res, paths,
+      (source) => (targetPath ? `${targetPath}/${source.split('/').pop()}` : String(source.split('/').pop())),
+      'move', req.body?.overwrite === true,
+    );
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Falha ao mover.' });
+  }
+});
+
+app.post('/api/agent/copy', async (req, res) => {
+  const paths = cleanAgentPaths(req.body?.paths);
+  const destinationFolder = cleanAgentPath(req.body?.destinationFolder ?? '');
+  if (!paths || destinationFolder === null) return res.status(400).json({ error: 'Informe paths e destinationFolder.' });
+  try {
+    return await agentTransfer(
+      res, paths,
+      (source) => (destinationFolder ? `${destinationFolder}/${source.split('/').pop()}` : String(source.split('/').pop())),
+      'copy', req.body?.overwrite === true,
+    );
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Falha ao copiar.' });
+  }
+});
+
+app.post('/api/agent/delete', async (req, res) => {
+  const bucketName = agentBucket();
+  const paths = cleanAgentPaths(req.body?.paths);
+  if (!bucketName || !paths) return res.status(400).json({ error: 'Informe paths.' });
+  if (req.body?.confirm !== true) {
+    return res.status(400).json({
+      error: 'Exclusão exige confirm: true e confirmação explícita do Bruno na conversa.',
+      code: 'DELETE_CONFIRMATION_REQUIRED',
+    });
+  }
+  try {
+    await ensureBucketExists(bucketName);
+    const client = getR2Client();
+    const keys = new Set<string>();
+    for (const itemPath of paths) {
+      const contents = await listAllAgentObjects(bucketName, itemPath);
+      for (const obj of contents) {
+        if (obj.Key === itemPath || obj.Key?.startsWith(`${itemPath}/`)) keys.add(obj.Key);
+      }
+    }
+    const uniqueKeys = Array.from(keys);
+    if (uniqueKeys.length > 0) {
+      await client.send(new DeleteObjectsCommand({
+        Bucket: bucketName,
+        Delete: { Objects: uniqueKeys.map((k) => ({ Key: k })), Quiet: true },
+      }));
+    }
+    console.log(`[AGENT] delete ${uniqueKeys.length} object(s)`);
+    res.json({ success: true, deletedCount: uniqueKeys.length, deleted: uniqueKeys });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Falha ao excluir.' });
+  }
+});
+
 
 // Diagnostic Endpoint
 app.get('/api/test-r2', async (req, res) => {
